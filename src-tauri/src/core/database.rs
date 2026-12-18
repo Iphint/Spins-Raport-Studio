@@ -1,0 +1,536 @@
+//! Native SQLite persistence layer powered by rusqlite (bundled SQLite).
+
+use crate::formatters::default_promotion_text;
+use crate::models::{
+    AuditIssue, ClassSummaryDTO, GradePromotionConfig, ReportMetaConfig, ResolvedReportOptions,
+    SchoolLevel, SourceFolderRecord, StoredFileRecord, SyncRunRecord,
+};
+use chrono::Utc;
+use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub struct SpinsDatabase {
+    conn: Connection,
+}
+
+impl SpinsDatabase {
+    pub fn open(db_path: &Path) -> Result<Self, String> {
+        if let Some(parent) = db_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed creating db dir: {e}"))?;
+        }
+        let conn = Connection::open(db_path).map_err(|e| format!("Failed opening SQLite: {e}"))?;
+        let db = Self { conn };
+        db.migrate()?;
+        Ok(db)
+    }
+
+    fn migrate(&self) -> Result<(), String> {
+        self.conn
+            .execute_batch(
+                "
+                PRAGMA journal_mode = WAL;
+                CREATE TABLE IF NOT EXISTS app_settings (
+                  key TEXT PRIMARY KEY,
+                  value TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS source_folders (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  folder_path TEXT NOT NULL UNIQUE,
+                  label TEXT NOT NULL,
+                  level_hint TEXT NOT NULL,
+                  added_at TEXT NOT NULL,
+                  last_synced_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS file_records (
+                  file_path TEXT PRIMARY KEY,
+                  folder_id INTEGER NOT NULL,
+                  file_name TEXT NOT NULL,
+                  level TEXT NOT NULL,
+                  grade_code TEXT NOT NULL,
+                  grade_display TEXT NOT NULL,
+                  mtime_ms REAL NOT NULL,
+                  size_bytes INTEGER NOT NULL,
+                  sha256 TEXT NOT NULL,
+                  student_count INTEGER NOT NULL,
+                  error_count INTEGER NOT NULL,
+                  warning_count INTEGER NOT NULL,
+                  class_json TEXT NOT NULL,
+                  issues_json TEXT NOT NULL,
+                  last_parsed_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sync_runs (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  trigger TEXT NOT NULL,
+                  started_at TEXT NOT NULL,
+                  finished_at TEXT NOT NULL,
+                  files_checked INTEGER NOT NULL,
+                  files_updated INTEGER NOT NULL,
+                  total_classes INTEGER NOT NULL,
+                  total_students INTEGER NOT NULL,
+                  errors_count INTEGER NOT NULL,
+                  warnings_count INTEGER NOT NULL,
+                  status TEXT NOT NULL,
+                  summary TEXT NOT NULL
+                );
+                ",
+            )
+            .map_err(|e| format!("SQLite migrate failed: {e}"))?;
+
+        // One-time cleanup when migrating from dual A4+A5 cache to A5-only schema
+        if self.get_setting("schema_version").as_deref() != Some("a5_only_v2") {
+            let _ = self.conn.execute("DELETE FROM file_records", []);
+            self.set_setting("schema_version", "a5_only_v2");
+        }
+        Ok(())
+    }
+
+    // --- Settings ---
+    pub fn get_setting(&self, key: &str) -> Option<String> {
+        self.conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = ?1",
+                params![key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) {
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO app_settings (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        );
+    }
+
+    // --- Academic Years Registry ---
+    pub fn list_academic_years(&self) -> Vec<String> {
+        self.get_setting("academic_years")
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn add_academic_year(&self, year: &str) -> Vec<String> {
+        let cleaned = year.trim().to_string();
+        let mut list = self.list_academic_years();
+        if !cleaned.is_empty() && !list.iter().any(|y| y == &cleaned) {
+            list.push(cleaned);
+            list.sort_by(|a, b| b.cmp(a));
+            if let Ok(json) = serde_json::to_string(&list) {
+                self.set_setting("academic_years", &json);
+            }
+        }
+        list
+    }
+
+    pub fn remove_academic_year(&self, year: &str) -> Vec<String> {
+        let cleaned = year.trim();
+        let mut list = self.list_academic_years();
+        list.retain(|y| y != cleaned);
+        if let Ok(json) = serde_json::to_string(&list) {
+            self.set_setting("academic_years", &json);
+        }
+        list
+    }
+
+    // --- Report Metadata ---
+    pub fn get_report_meta(&self) -> ReportMetaConfig {
+        let report_period = self.get_setting("report_period").unwrap_or_default().trim().to_string();
+        let issue_date = self.get_setting("issue_date").unwrap_or_default().trim().to_string();
+        let total_school_days = self
+            .get_setting("total_school_days")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let grade_promotions = self
+            .get_setting("grade_promotions")
+            .and_then(|raw| serde_json::from_str::<BTreeMap<String, GradePromotionConfig>>(&raw).ok())
+            .unwrap_or_default();
+
+        ReportMetaConfig {
+            report_period,
+            issue_date,
+            total_school_days,
+            grade_promotions,
+        }
+    }
+
+    pub fn set_report_meta(&self, report_period: &str, issue_date: &str, total_school_days: &str) {
+        let cleaned_days: String = total_school_days.chars().filter(|c| c.is_ascii_digit()).collect();
+        self.set_setting("report_period", report_period.trim());
+        self.set_setting("issue_date", issue_date.trim());
+        self.set_setting("total_school_days", cleaned_days.trim());
+    }
+
+    pub fn set_grade_promotion(&self, grade_code: &str, enabled: bool, text: Option<&str>) {
+        let mut meta = self.get_report_meta();
+        let gc = grade_code.trim().to_string();
+        let existing_text = meta
+            .grade_promotions
+            .get(&gc)
+            .map(|p| p.text.trim().to_string())
+            .unwrap_or_default();
+        let candidate = match text {
+            Some(t) => t.trim().to_string(),
+            None => existing_text,
+        };
+        let final_text = if candidate.is_empty() {
+            default_promotion_text(&gc)
+        } else {
+            candidate
+        };
+        meta.grade_promotions.insert(
+            gc,
+            GradePromotionConfig {
+                enabled,
+                text: final_text,
+            },
+        );
+        if let Ok(json) = serde_json::to_string(&meta.grade_promotions) {
+            self.set_setting("grade_promotions", &json);
+        }
+    }
+
+    pub fn set_all_promotions(&self, grade_codes: &[String], enabled: bool) {
+        let mut meta = self.get_report_meta();
+        for raw_gc in grade_codes {
+            let gc = raw_gc.trim().to_string();
+            if gc.is_empty() {
+                continue;
+            }
+            let existing = meta
+                .grade_promotions
+                .get(&gc)
+                .map(|p| p.text.trim().to_string())
+                .unwrap_or_default();
+            let txt = if existing.is_empty() {
+                default_promotion_text(&gc)
+            } else {
+                existing
+            };
+            meta.grade_promotions
+                .insert(gc, GradePromotionConfig { enabled, text: txt });
+        }
+        if let Ok(json) = serde_json::to_string(&meta.grade_promotions) {
+            self.set_setting("grade_promotions", &json);
+        }
+    }
+
+    pub fn remove_grade_promotion(&self, grade_code: &str) {
+        let mut meta = self.get_report_meta();
+        if meta.grade_promotions.remove(grade_code).is_some() {
+            if let Ok(json) = serde_json::to_string(&meta.grade_promotions) {
+                self.set_setting("grade_promotions", &json);
+            }
+        }
+    }
+
+    pub fn reset_report_meta(&self) {
+        self.set_setting("report_period", "");
+        self.set_setting("issue_date", "");
+        self.set_setting("total_school_days", "");
+        self.set_setting("grade_promotions", "{}");
+    }
+
+    pub fn resolve_report_options(
+        &self,
+        grade_code: &str,
+        default_total_school_days: Option<i64>,
+    ) -> ResolvedReportOptions {
+        let meta = self.get_report_meta();
+        let mut total_days = default_total_school_days;
+        if let Ok(n) = meta.total_school_days.parse::<i64>() {
+            if n > 0 {
+                total_days = Some(n);
+            }
+        }
+        let promo = meta.grade_promotions.get(grade_code);
+        let promo_enabled = promo.map(|p| p.enabled).unwrap_or(false);
+        let promo_text = if promo_enabled {
+            let t = promo.map(|p| p.text.trim()).unwrap_or("");
+            if t.is_empty() {
+                default_promotion_text(grade_code)
+            } else {
+                t.to_string()
+            }
+        } else {
+            String::new()
+        };
+        ResolvedReportOptions {
+            report_period: meta.report_period,
+            issue_date: meta.issue_date,
+            total_school_days: total_days,
+            promotion_enabled: promo_enabled,
+            promotion_text: promo_text,
+        }
+    }
+
+    pub fn delete_file_record(&self, file_path: &str) {
+        let _ = self.conn.execute(
+            "DELETE FROM file_records WHERE file_path = ?1",
+            params![file_path],
+        );
+    }
+
+    pub fn clear_all_records(&self, clear_source_folders: bool) {
+        let _ = self.conn.execute("DELETE FROM file_records", []);
+        if clear_source_folders {
+            let _ = self.conn.execute("DELETE FROM source_folders", []);
+            let _ = self.conn.execute("DELETE FROM sync_runs", []);
+        }
+        self.reset_report_meta();
+    }
+
+    // --- Source Folders ---
+    pub fn list_source_folders(&self) -> Vec<SourceFolderRecord> {
+        let mut stmt = match self.conn.prepare(
+            "
+            SELECT sf.id, sf.folder_path, sf.label, sf.level_hint, sf.added_at, sf.last_synced_at,
+                   (SELECT COUNT(*) FROM file_records fr WHERE fr.folder_id = sf.id) AS file_count
+            FROM source_folders sf
+            ORDER BY CASE sf.level_hint WHEN 'Primary' THEN 1 WHEN 'Lower' THEN 2 WHEN 'Higher' THEN 3 ELSE 4 END, sf.label ASC
+            ",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        let rows = stmt
+            .query_map([], |row| {
+                let lvl_s: String = row.get(3)?;
+                Ok(SourceFolderRecord {
+                    id: row.get(0)?,
+                    folder_path: row.get(1)?,
+                    label: row.get(2)?,
+                    level_hint: SchoolLevel::from_str_lossy(&lvl_s),
+                    added_at: row.get(4)?,
+                    last_synced_at: row.get(5)?,
+                    file_count: row.get(6)?,
+                })
+            })
+            .ok();
+        match rows {
+            Some(iter) => iter.filter_map(Result::ok).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    pub fn upsert_source_folder(
+        &self,
+        folder_path: &Path,
+        label: &str,
+        level_hint: SchoolLevel,
+    ) -> i64 {
+        let abs = fs::canonicalize(folder_path)
+            .unwrap_or_else(|_| PathBuf::from(folder_path))
+            .to_string_lossy()
+            .to_string();
+        let existing: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM source_folders WHERE folder_path = ?1",
+                params![abs],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+
+        if let Some(id) = existing {
+            let _ = self.conn.execute(
+                "UPDATE source_folders SET label = ?1, level_hint = ?2 WHERE id = ?3",
+                params![label, level_hint.as_str(), id],
+            );
+            return id;
+        }
+        let now = Utc::now().to_rfc3339();
+        let _ = self.conn.execute(
+            "INSERT INTO source_folders (folder_path, label, level_hint, added_at) VALUES (?1, ?2, ?3, ?4)",
+            params![abs, label, level_hint.as_str(), now],
+        );
+        self.conn.last_insert_rowid()
+    }
+
+    pub fn touch_source_folder_synced(&self, id: i64) {
+        let now = Utc::now().to_rfc3339();
+        let _ = self.conn.execute(
+            "UPDATE source_folders SET last_synced_at = ?1 WHERE id = ?2",
+            params![now, id],
+        );
+    }
+
+    pub fn update_source_folder_path(&self, id: i64, new_path: &Path) {
+        let abs = fs::canonicalize(new_path)
+            .unwrap_or_else(|_| PathBuf::from(new_path))
+            .to_string_lossy()
+            .to_string();
+        let _ = self.conn.execute(
+            "UPDATE source_folders SET folder_path = ?1 WHERE id = ?2",
+            params![abs, id],
+        );
+    }
+
+    pub fn remove_source_folder(&self, id: i64) {
+        let _ = self
+            .conn
+            .execute("DELETE FROM file_records WHERE folder_id = ?1", params![id]);
+        let _ = self
+            .conn
+            .execute("DELETE FROM source_folders WHERE id = ?1", params![id]);
+    }
+
+    // --- File Records ---
+    pub fn list_file_records(&self) -> Vec<StoredFileRecord> {
+        let mut stmt = match self.conn.prepare(
+            "
+            SELECT file_path, folder_id, file_name, level, grade_code, grade_display,
+                   mtime_ms, size_bytes, sha256, student_count, error_count, warning_count,
+                   class_json, issues_json, last_parsed_at
+            FROM file_records
+            ORDER BY CASE level WHEN 'Primary' THEN 1 WHEN 'Lower' THEN 2 WHEN 'Higher' THEN 3 ELSE 4 END, grade_code ASC
+            ",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        let rows = stmt
+            .query_map([], |row| {
+                let lvl_s: String = row.get(3)?;
+                let class_json: String = row.get(12)?;
+                let issues_json: String = row.get(13)?;
+                let class_summary: ClassSummaryDTO =
+                    serde_json::from_str(&class_json).map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            12,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })?;
+                let issues: Vec<AuditIssue> = serde_json::from_str(&issues_json).unwrap_or_default();
+                Ok(StoredFileRecord {
+                    file_path: row.get(0)?,
+                    folder_id: row.get(1)?,
+                    file_name: row.get(2)?,
+                    level: SchoolLevel::from_str_lossy(&lvl_s),
+                    grade_code: row.get(4)?,
+                    grade_display: row.get(5)?,
+                    mtime_ms: row.get(6)?,
+                    size_bytes: row.get(7)?,
+                    sha256: row.get(8)?,
+                    student_count: row.get::<_, i64>(9)? as usize,
+                    error_count: row.get::<_, i64>(10)? as usize,
+                    warning_count: row.get::<_, i64>(11)? as usize,
+                    class_summary,
+                    issues,
+                    last_parsed_at: row.get(14)?,
+                })
+            })
+            .ok();
+        match rows {
+            Some(iter) => iter.filter_map(Result::ok).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    pub fn upsert_file_record(&self, rec: &StoredFileRecord) {
+        let class_json = serde_json::to_string(&rec.class_summary).unwrap_or_else(|_| "{}".into());
+        let issues_json = serde_json::to_string(&rec.issues).unwrap_or_else(|_| "[]".into());
+        let _ = self.conn.execute(
+            "
+            INSERT OR REPLACE INTO file_records (
+              file_path, folder_id, file_name, level, grade_code, grade_display,
+              mtime_ms, size_bytes, sha256, student_count, error_count, warning_count,
+              class_json, issues_json, last_parsed_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+            ",
+            params![
+                rec.file_path,
+                rec.folder_id,
+                rec.file_name,
+                rec.level.as_str(),
+                rec.grade_code,
+                rec.grade_display,
+                rec.mtime_ms,
+                rec.size_bytes,
+                rec.sha256,
+                rec.student_count as i64,
+                rec.error_count as i64,
+                rec.warning_count as i64,
+                class_json,
+                issues_json,
+                rec.last_parsed_at,
+            ],
+        );
+    }
+
+    pub fn delete_file_records_not_in(&self, valid_paths: &HashSet<String>) {
+        for r in self.list_file_records() {
+            if !valid_paths.contains(&r.file_path) {
+                self.delete_file_record(&r.file_path);
+            }
+        }
+    }
+
+    // --- Sync Runs ---
+    pub fn insert_sync_run(&self, run: &SyncRunRecord) {
+        let _ = self.conn.execute(
+            "
+            INSERT INTO sync_runs (
+              trigger, started_at, finished_at, files_checked, files_updated,
+              total_classes, total_students, errors_count, warnings_count, status, summary
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            ",
+            params![
+                run.trigger,
+                run.started_at,
+                run.finished_at,
+                run.files_checked as i64,
+                run.files_updated as i64,
+                run.total_classes as i64,
+                run.total_students as i64,
+                run.errors_count as i64,
+                run.warnings_count as i64,
+                run.status,
+                run.summary,
+            ],
+        );
+        let _ = self.conn.execute(
+            "DELETE FROM sync_runs WHERE id NOT IN (SELECT id FROM sync_runs ORDER BY id DESC LIMIT 50)",
+            [],
+        );
+    }
+
+    pub fn list_sync_runs(&self, limit: usize) -> Vec<SyncRunRecord> {
+        let mut stmt = match self
+            .conn
+            .prepare("SELECT id, trigger, started_at, finished_at, files_checked, files_updated, total_classes, total_students, errors_count, warnings_count, status, summary FROM sync_runs ORDER BY id DESC LIMIT ?1")
+        {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        let rows = stmt
+            .query_map(params![limit as i64], |row| {
+                Ok(SyncRunRecord {
+                    id: row.get(0)?,
+                    trigger: row.get(1)?,
+                    started_at: row.get(2)?,
+                    finished_at: row.get(3)?,
+                    files_checked: row.get::<_, i64>(4)? as usize,
+                    files_updated: row.get::<_, i64>(5)? as usize,
+                    total_classes: row.get::<_, i64>(6)? as usize,
+                    total_students: row.get::<_, i64>(7)? as usize,
+                    errors_count: row.get::<_, i64>(8)? as usize,
+                    warnings_count: row.get::<_, i64>(9)? as usize,
+                    status: row.get(10)?,
+                    summary: row.get(11)?,
+                })
+            })
+            .ok();
+        match rows {
+            Some(iter) => iter.filter_map(Result::ok).collect(),
+            None => Vec::new(),
+        }
+    }
+}

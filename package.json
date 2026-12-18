@@ -1,0 +1,26 @@
+{
+  "name": "spins-report-studio-tauri",
+  "version": "2.0.0",
+  "private": true,
+  "description": "SpInS Interactional School — Academic Report Studio (Rust + Tauri v2 + Typst)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "tauri": "tauri",
+    "start": "tauri dev",
+    "test:core": "cargo test --manifest-path src-tauri/Cargo.toml -- --nocapture",
+    "dist": "tauri build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-opener": "^2.7.3"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2"
+  }
+}

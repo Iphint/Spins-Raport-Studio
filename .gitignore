@@ -1,0 +1,28 @@
+# Dependencies & Frontend build output
+node_modules/
+dist/
+.vite/
+
+# Rust / Tauri build artifacts
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Local SQLite databases & generated workspace test outputs
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs & Environment files
+*.log
+npm-debug.log*
+.env
+.env.*

@@ -1,0 +1,49 @@
+use crate::commands::AppRuntime;
+use crate::models::AppStateSnapshot;
+use tauri::State;
+
+#[tauri::command]
+pub async fn save_report_meta(
+    report_period: String,
+    issue_date: String,
+    total_school_days: String,
+    runtime: State<'_, AppRuntime>,
+) -> Result<AppStateSnapshot, String> {
+    let sync = runtime.sync.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut mgr = sync.lock().map_err(|e| e.to_string())?;
+        Ok(mgr.save_report_meta(&report_period, &issue_date, &total_school_days))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn save_grade_promotion(
+    grade_code: String,
+    enabled: bool,
+    text: Option<String>,
+    runtime: State<'_, AppRuntime>,
+) -> Result<AppStateSnapshot, String> {
+    let sync = runtime.sync.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut mgr = sync.lock().map_err(|e| e.to_string())?;
+        Ok(mgr.save_grade_promotion(&grade_code, enabled, text.as_deref()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn save_all_promotions(
+    enabled: bool,
+    runtime: State<'_, AppRuntime>,
+) -> Result<AppStateSnapshot, String> {
+    let sync = runtime.sync.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut mgr = sync.lock().map_err(|e| e.to_string())?;
+        Ok(mgr.save_all_promotions(enabled))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
