@@ -106,7 +106,9 @@ impl SyncManager {
         let prev_out = self.get_output_dir();
         fs::create_dir_all(dir_path)
             .map_err(|e| format!("Failed creating output dir '{}': {e}", dir_path.display()))?;
-        let abs = fs::canonicalize(dir_path).unwrap_or_else(|_| dir_path.to_path_buf());
+        let raw_abs = fs::canonicalize(dir_path).unwrap_or_else(|_| dir_path.to_path_buf());
+        let abs_str = raw_abs.to_string_lossy();
+        let abs = PathBuf::from(abs_str.strip_prefix(r"\\?\").unwrap_or(&abs_str));
         fs::create_dir_all(abs.join("Consolidation"))
             .map_err(|e| format!("Failed creating Consolidation dir: {e}"))?;
 

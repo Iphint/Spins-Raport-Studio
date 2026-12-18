@@ -51,15 +51,20 @@ pub struct SimpleOkResult {
     pub error: Option<String>,
 }
 
+fn strip_win_unc(p: &Path) -> String {
+    let s = p.to_string_lossy().to_string();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+}
+
 fn open_path_native(app: &AppHandle, target: &Path) -> Result<(), String> {
     if !target.exists() {
         return Err(format!("Path does not exist: {}", target.display()));
     }
-    let path_str = target.to_string_lossy().to_string();
+    let path_str = strip_win_unc(target);
     if app.opener().open_path(&path_str, None::<&str>).is_ok() {
         return Ok(());
     }
-    open::that(target).map_err(|e| format!("Could not open '{}': {e}", target.display()))
+    open::that(&path_str).map_err(|e| format!("Could not open '{path_str}': {e}"))
 }
 
 #[tauri::command]

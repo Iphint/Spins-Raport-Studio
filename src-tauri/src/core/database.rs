@@ -323,10 +323,9 @@ impl SpinsDatabase {
         label: &str,
         level_hint: SchoolLevel,
     ) -> i64 {
-        let abs = fs::canonicalize(folder_path)
-            .unwrap_or_else(|_| PathBuf::from(folder_path))
-            .to_string_lossy()
-            .to_string();
+        let raw_abs = fs::canonicalize(folder_path).unwrap_or_else(|_| PathBuf::from(folder_path));
+        let abs_cow = raw_abs.to_string_lossy();
+        let abs = abs_cow.strip_prefix(r"\\?\").unwrap_or(&abs_cow).to_string();
         let existing: Option<i64> = self
             .conn
             .query_row(
