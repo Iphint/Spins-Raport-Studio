@@ -90,8 +90,16 @@ export function App() {
     void api.getState().then(async (initial) => {
       if (!active) return;
       applyState(initial);
-      if (initial.outputDir && initial.sourceFolders.length > 0 && initial.classes.length === 0) {
-        setToast('Refreshing A5 reports from workspace Consolidation/...');
+      if (
+        initial.outputDir &&
+        initial.sourceFolders.length > 0 &&
+        (initial.classes.length === 0 || initial.needsTemplateRefresh)
+      ) {
+        setToast(
+          initial.needsTemplateRefresh
+            ? 'Updating A5 report layout templates...'
+            : 'Refreshing A5 reports from workspace Consolidation/...'
+        );
         const synced = await api.syncNow({ force: true });
         if (!active) return;
         applyState(synced);

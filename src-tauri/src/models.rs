@@ -310,6 +310,7 @@ pub struct AppStateSnapshot {
     pub auto_watch: bool,
     pub auto_pdf_on_sync: bool,
     pub is_syncing: bool,
+    pub needs_template_refresh: bool,
     pub open_excel_files: Vec<String>,
     pub inferred_school_days: Option<i64>,
     pub detected_academic_year: String,

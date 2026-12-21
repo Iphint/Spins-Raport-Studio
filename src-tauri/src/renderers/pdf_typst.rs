@@ -182,11 +182,11 @@ fn build_a5_student_typst(student: &StudentRecord, opts: &ResolvedReportOptions)
     };
 
     let (p1_logo_h, p1_table_sz, p1_cell_inset) = if student.subjects.len() >= 12 {
-        ("17mm", "7.8pt", "(x: 4.5pt, y: 2.3pt)")
+        ("16.5mm", "8.2pt", "(x: 5.5pt, y: 4pt)")
     } else if student.subjects.len() >= 10 {
-        ("18.5mm", "8.5pt", "(x: 5pt, y: 3pt)")
+        ("18mm", "8.6pt", "(x: 5.5pt, y: 4.5pt)")
     } else {
-        ("20.5mm", "9pt", "(x: 5.5pt, y: 3.8pt)")
+        ("20mm", "9.1pt", "(x: 6pt, y: 5.2pt)")
     };
 
     let att_sentence = format_attendance_sentence(student, opts.total_school_days);
@@ -200,7 +200,7 @@ fn build_a5_student_typst(student: &StudentRecord, opts: &ResolvedReportOptions)
         String::new()
     } else {
         format!(
-            "#align(center)[#text(font: corsiva, size: 11.6pt, weight: \"bold\", fill: navy)[{}]]\n#v(3pt)",
+            "#align(center)[#text(font: corsiva, size: 11.6pt, weight: \"bold\", fill: navy)[{}]]\n#v(5.5pt)",
             typst_str(&period_disp)
         )
     };
@@ -233,9 +233,9 @@ fn build_a5_student_typst(student: &StudentRecord, opts: &ResolvedReportOptions)
     let p2_logo_h = if dense_p2 { "18.5mm" } else { "21.5mm" };
     let p2_table_sz = if dense_p2 { "8pt" } else { "9pt" };
     let p2_cell_inset = if dense_p2 {
-        "(x: 4.5pt, y: 2.8pt)"
+        "(x: 5pt, y: 3.8pt)"
     } else {
-        "(x: 5pt, y: 4pt)"
+        "(x: 5.5pt, y: 4.8pt)"
     };
 
     let spins_block = if !student.spins_programs.is_empty() {
@@ -249,6 +249,7 @@ fn build_a5_student_typst(student: &StudentRecord, opts: &ResolvedReportOptions)
         }
         format!(
             r##"#align(center)[#text(size: 9.8pt, weight: "bold", style: "italic", fill: navy)[SpInS Integrated Subject (SpInS)]]
+#v(4.5pt)
 {period_block}
 #v(2pt)
 #text(size: {p2_table_sz})[
@@ -322,7 +323,7 @@ fn build_a5_student_typst(student: &StudentRecord, opts: &ResolvedReportOptions)
 )
 #v(4pt)
 #align(center)[#text(size: 10.5pt, weight: "bold", fill: navy)[{report_title}]]
-#v(1pt)
+#v(5pt)
 {period_block}
 #text(size: {p1_table_sz})[
 #table(

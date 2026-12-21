@@ -113,8 +113,9 @@ html, body {
 .a5-top, .a5-sig-wrap { position: relative; z-index: 1; }
 .a5-top { display: block; }
 .a5-emblem { text-align: center; margin-bottom: 4px; }
-.a5-emblem img { height: 82px; width: auto; display: inline-block; }
-.a5-emblem.compact img { height: 70px; }
+.a5-emblem img { height: 78px; width: auto; display: inline-block; }
+.a5-emblem.compact img { height: 64px; }
+.a5-emblem.dense img { height: 54px; }
 .a5-head-bold {
   text-align: center;
   font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
@@ -152,8 +153,9 @@ html, body {
   color: #1d3b8b;
   letter-spacing: 0.02em;
   text-transform: uppercase;
-  margin-top: 2px;
-  margin-bottom: 2px;
+  line-height: 1.25;
+  margin-top: 3px;
+  margin-bottom: 6px;
 }
 .a5-subtitle {
   text-align: center;
@@ -162,7 +164,9 @@ html, body {
   font-weight: 700;
   font-style: italic;
   color: #1d3b8b;
-  margin-bottom: 2px;
+  line-height: 1.25;
+  margin-top: 2px;
+  margin-bottom: 5px;
 }
 .a5-period {
   text-align: center;
@@ -172,8 +176,9 @@ html, body {
   -webkit-text-stroke: 0.2px currentColor;
   font-size: 15.5px;
   color: #1d3b8b;
-  margin-top: 1px;
-  margin-bottom: 6px;
+  line-height: 1.25;
+  margin-top: 6px;
+  margin-bottom: 9px;
 }
 table.a5-table {
   width: 100%;
@@ -190,18 +195,27 @@ table.a5-table {
 }
 table.a5-table th, table.a5-table td {
   border: 1.3px solid #111827;
-  padding: 5.5px 7px;
-  line-height: 1.2;
+  padding: 6.5px 7px;
+  line-height: 1.24;
   vertical-align: middle;
 }
 table.a5-table.compact {
-  font-size: 10.6px;
+  font-size: 11px;
   margin-top: 4px;
   margin-bottom: 8px;
 }
 table.a5-table.compact th, table.a5-table.compact td {
-  padding: 3.6px 6px;
-  line-height: 1.15;
+  padding: 5.4px 7px;
+  line-height: 1.22;
+}
+table.a5-table.dense {
+  font-size: 10.6px;
+  margin-top: 3px;
+  margin-bottom: 6px;
+}
+table.a5-table.dense th, table.a5-table.dense td {
+  padding: 4.4px 7px;
+  line-height: 1.18;
 }
 table.a5-table th { font-weight: 700; color: #111827; text-align: center; line-height: 1.2; }
 table.a5-table td.subj-cell { font-weight: 700; color: #111827; text-align: left; }
@@ -382,8 +396,13 @@ pub fn render_student_a5_pages(student: &StudentRecord, opts: &ResolvedReportOpt
         (String::new(), String::new(), String::new())
     };
 
-    let compact_p1 = student.subjects.len() >= 10;
-    let compact_cls = if compact_p1 { " compact" } else { "" };
+    let compact_cls = if student.subjects.len() >= 13 {
+        " dense"
+    } else if student.subjects.len() >= 10 {
+        " compact"
+    } else {
+        ""
+    };
     let p1_emblem = format!(
         r#"<div class="a5-emblem{compact_cls}"><img src="{emblem_uri}" alt="SpInS"></div>"#
     );

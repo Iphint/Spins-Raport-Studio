@@ -288,3 +288,69 @@ fn verify_full_rust_a5_only_core_and_typst_pdf() {
     println!("[PASS] Delete Archive & Remove Academic Year verified");
     println!("\nALL RUST A5-ONLY + PER-CLASS EXPORT + ARCHIVE YEAR TESTS PASSED!");
 }
+
+#[test]
+fn verify_every_class_exact_3_pages_a5() {
+    let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+
+    let folders = [
+        project_root.join("Primary Consolidation"),
+        project_root.join("Lower Consolidation"),
+        project_root.join("Higher Consolidation"),
+    ];
+    let opts = ResolvedReportOptions {
+        report_period: "December 2026".into(),
+        issue_date: "18 December 2026".into(),
+        total_school_days: Some(98),
+        promotion_enabled: true,
+        promotion_text: "PROMOTION GRANTED TO GRADE 12".into(),
+    };
+
+    let mut checked_classes = 0usize;
+    let mut max_subjects = 0usize;
+    let mut overflow_classes: Vec<String> = Vec::new();
+
+    for folder in &folders {
+        for entry in fs::read_dir(folder).expect("read consolidation dir").flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("~$") || !name.to_lowercase().ends_with(".xlsx") {
+                continue;
+            }
+            let wb = parse_workbook(&path, None).expect("parse workbook");
+            if let Some(stu) = wb.students.first() {
+                checked_classes += 1;
+                let subj_len = stu.subjects.len();
+                if subj_len > max_subjects {
+                    max_subjects = subj_len;
+                }
+                let (_, pages) = render_students_a5_pdf_bytes(&[stu.clone()], &opts)
+                    .expect("render A5 PDF");
+                println!(
+                    "  Class {:<12} | subjects={:<2} | extra={:<2} | acts={:<2} | pages={}",
+                    wb.grade_code,
+                    subj_len,
+                    stu.extracurriculars.len(),
+                    stu.activities.len(),
+                    pages
+                );
+                if pages != 3 {
+                    overflow_classes.push(format!("{} (subjects={}, pages={})", wb.grade_code, subj_len, pages));
+                }
+            }
+        }
+    }
+
+    assert_eq!(checked_classes, 26, "Expected all 26 classes checked");
+    assert!(
+        overflow_classes.is_empty(),
+        "A5 overflow detected! Classes with != 3 pages: {:?}",
+        overflow_classes
+    );
+    println!("[PASS] All {checked_classes} classes (up to {max_subjects} subjects, with Promotion ON) fit in EXACT 3 A5 pages!");
+}

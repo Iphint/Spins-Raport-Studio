@@ -1,7 +1,3 @@
-/**
- * Tauri v2 IPC bridge (A5 3-Paper Only) implementing SpinsDesktopAPI.
- */
-
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';

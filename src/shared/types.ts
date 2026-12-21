@@ -136,6 +136,7 @@ export interface AppStateSnapshot {
   autoWatch: boolean;
   autoPdfOnSync: boolean;
   isSyncing: boolean;
+  needsTemplateRefresh: boolean;
   openExcelFiles: string[];
   inferredSchoolDays: number | null;
   detectedAcademicYear: string;

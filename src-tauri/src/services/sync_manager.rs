@@ -38,6 +38,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+pub const A5_TEMPLATE_VERSION: &str = "a5_v4_padding_period_gap";
+
 pub type StateCallback = Arc<dyn Fn(&AppStateSnapshot) + Send + Sync>;
 pub type ProgressCallback = Arc<dyn Fn(&ExportProgressEvent) + Send + Sync>;
 
@@ -435,6 +437,9 @@ impl SyncManager {
         }
 
         self.is_syncing = true;
+        let template_outdated = self.db.get_setting("a5_template_version").as_deref()
+            != Some(A5_TEMPLATE_VERSION);
+        let effective_force = force || template_outdated;
         let should_pdf = export_pdf_override.unwrap_or_else(|| self.get_auto_pdf_on_sync());
         let started_at = Utc::now().to_rfc3339();
         self.emit_state();
@@ -483,7 +488,7 @@ impl SyncManager {
                 .unwrap_or(0.0);
             let size_bytes = meta.len() as i64;
 
-            let mut needs_parse = force;
+            let mut needs_parse = effective_force;
             let mut hash_opt: Option<String> = None;
 
             if let Some(prev) = existing_by_path.get(&fp_str) {
@@ -649,6 +654,8 @@ impl SyncManager {
             summary: summary_text,
         });
 
+        self.db
+            .set_setting("a5_template_version", A5_TEMPLATE_VERSION);
         self.is_syncing = false;
         let snap = self.get_state_snapshot();
         self.emit_state();
@@ -1197,6 +1204,11 @@ impl SyncManager {
             .filter(|i| i.code == "EMPTY_ATTENDANCE")
             .count();
 
+        let needs_template_refresh = self.get_output_dir().is_some()
+            && !source_folders.is_empty()
+            && self.db.get_setting("a5_template_version").as_deref()
+                != Some(A5_TEMPLATE_VERSION);
+
         AppStateSnapshot {
             output_dir: self
                 .get_output_dir()
@@ -1204,6 +1216,7 @@ impl SyncManager {
             auto_watch: self.get_auto_watch(),
             auto_pdf_on_sync: self.get_auto_pdf_on_sync(),
             is_syncing: self.is_syncing,
+            needs_template_refresh,
             open_excel_files,
             inferred_school_days,
             detected_academic_year,
