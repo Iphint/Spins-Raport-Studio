@@ -247,6 +247,40 @@ pub struct AuditTotals {
 #[serde(rename_all = "camelCase")]
 pub struct AppAssetsDTO {
     pub logo_dark_data_uri: String,
+    pub logo_seal_data_uri: String,
+    pub corsiva_font_face_css: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClassReportDataDTO {
+    pub level: SchoolLevel,
+    pub level_slug: String,
+    pub grade_code: String,
+    pub grade_slug: String,
+    pub grade_display: String,
+    pub bundle_html_path: String,
+    pub bundle_pdf_path: String,
+    pub student_html_paths: Vec<String>,
+    pub student_pdf_paths: Vec<String>,
+    pub students: Vec<StudentRecord>,
+    pub options: ResolvedReportOptions,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HtmlWriteEntry {
+    pub file_path: String,
+    pub html: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfRenderJobDTO {
+    pub html: String,
+    pub pdf_path: String,
+    pub html_path: Option<String>,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

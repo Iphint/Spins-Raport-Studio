@@ -1,27 +1,27 @@
 import { useEffect, useState } from 'react';
-import type { StudentSummaryDTO } from '../shared/types';
+import { A5StudentPapers } from '../reports/A5ReportSheet';
+import '../reports/a5Report.css';
+import type { AppAssetsDTO, ClassReportDataDTO } from '../shared/types';
 
 interface PreviewModalProps {
   open: boolean;
-  gradeCode: string;
-  students: StudentSummaryDTO[];
-  index: number;
-  htmlDoc: string;
+  classData: ClassReportDataDTO | null;
+  studentNo: number | null;
+  assets: AppAssetsDTO;
   onClose: () => void;
-  onNavigate: (nextIndex: number) => void;
+  onSelectStudentNo: (nextStudentNo: number) => void;
   onPrint: (gradeCode: string, studentNo: number) => Promise<void>;
   onSavePdf: (gradeCode: string, studentNo: number) => Promise<void>;
-  onOpenHtml: (htmlPath: string) => Promise<void>;
+  onOpenHtml: (gradeCode: string, studentNo: number) => Promise<void>;
 }
 
 export function PreviewModal({
   open,
-  gradeCode,
-  students,
-  index,
-  htmlDoc,
+  classData,
+  studentNo,
+  assets,
   onClose,
-  onNavigate,
+  onSelectStudentNo,
   onPrint,
   onSavePdf,
   onOpenHtml,
@@ -29,24 +29,31 @@ export function PreviewModal({
   const [printing, setPrinting] = useState(false);
   const [savingPdf, setSavingPdf] = useState(false);
 
-  const student = students[index];
+  const students = classData?.students ?? [];
+  const currentIdx = Math.max(
+    0,
+    students.findIndex((s) => s.no === studentNo)
+  );
+  const student = students[currentIdx];
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || students.length === 0) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
-      if (e.key === 'ArrowRight' && students.length) {
-        onNavigate((index + 1) % students.length);
+      if (e.key === 'ArrowRight') {
+        const next = students[(currentIdx + 1) % students.length];
+        if (next) onSelectStudentNo(next.no);
       }
-      if (e.key === 'ArrowLeft' && students.length) {
-        onNavigate((index - 1 + students.length) % students.length);
+      if (e.key === 'ArrowLeft') {
+        const prev = students[(currentIdx - 1 + students.length) % students.length];
+        if (prev) onSelectStudentNo(prev.no);
       }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open, index, students.length, onClose, onNavigate]);
+  }, [open, currentIdx, students, onClose, onSelectStudentNo]);
 
-  if (!open || !student) return null;
+  if (!open || !classData || !student) return null;
 
   return (
     <div
@@ -58,18 +65,24 @@ export function PreviewModal({
       <div className="preview-modal">
         <div className="preview-bar">
           <span className="p-title">
-            {student.name} — Grade {gradeCode} (A5 · 3 Papers)
+            {student.name} — Grade {classData.gradeCode} (A5 · 3 Papers · Live JSX)
           </span>
           <div className="p-actions">
             <button
               className="btn sm"
-              onClick={() => onNavigate((index - 1 + students.length) % students.length)}
+              onClick={() => {
+                const prev = students[(currentIdx - 1 + students.length) % students.length];
+                if (prev) onSelectStudentNo(prev.no);
+              }}
             >
               &larr; Prev
             </button>
             <button
               className="btn sm"
-              onClick={() => onNavigate((index + 1) % students.length)}
+              onClick={() => {
+                const next = students[(currentIdx + 1) % students.length];
+                if (next) onSelectStudentNo(next.no);
+              }}
             >
               Next &rarr;
             </button>
@@ -79,7 +92,7 @@ export function PreviewModal({
               onClick={async () => {
                 setPrinting(true);
                 try {
-                  await onPrint(gradeCode, student.no);
+                  await onPrint(classData.gradeCode, student.no);
                 } finally {
                   setPrinting(false);
                 }
@@ -93,7 +106,7 @@ export function PreviewModal({
               onClick={async () => {
                 setSavingPdf(true);
                 try {
-                  await onSavePdf(gradeCode, student.no);
+                  await onSavePdf(classData.gradeCode, student.no);
                 } finally {
                   setSavingPdf(false);
                 }
@@ -101,7 +114,10 @@ export function PreviewModal({
             >
               {savingPdf ? 'Saving PDF...' : 'Save PDF'}
             </button>
-            <button className="btn sm" onClick={() => void onOpenHtml(student.htmlPath)}>
+            <button
+              className="btn sm"
+              onClick={() => void onOpenHtml(classData.gradeCode, student.no)}
+            >
               Open HTML
             </button>
             <button className="btn ghost sm" onClick={onClose}>
@@ -109,7 +125,17 @@ export function PreviewModal({
             </button>
           </div>
         </div>
-        <iframe className="preview-frame" title="A5 Report Preview" srcDoc={htmlDoc} />
+
+        {/* Live React JSX A5 3-Paper Canvas — instant HMR when editing A5ReportSheet.tsx / a5Report.css */}
+        <div className="preview-jsx-canvas">
+          <div className="a5-doc">
+            <A5StudentPapers
+              student={student}
+              options={classData.options}
+              logoSealUri={assets.logoSealDataUri}
+            />
+          </div>
+        </div>
       </div>
     </div>
   );

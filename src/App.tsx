@@ -7,9 +7,16 @@ import { ResetModal } from './components/ResetModal';
 import { SetupScreen } from './components/SetupScreen';
 import { Sidebar, type ActiveView } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
+import {
+  exportTargetPdfFromJsx,
+  openStudentHtmlFromJsx,
+  printAllClassesFromJsx,
+  syncAllHtmlFiles,
+} from './reports/jsxReportService';
 import type {
   AppStateSnapshot,
   ArchiveInspectDTO,
+  ClassReportDataDTO,
   StudentSummaryDTO,
 } from './shared/types';
 import { ArchiveView } from './views/ArchiveView';
@@ -20,10 +27,8 @@ import { FoldersView } from './views/FoldersView';
 interface PreviewState {
   open: boolean;
   gradeCode: string;
-  students: StudentSummaryDTO[];
-  index: number;
-  htmlDoc: string;
-  currentPath: string;
+  studentNo: number | null;
+  classData: ClassReportDataDTO | null;
 }
 
 export function App() {
@@ -46,10 +51,8 @@ export function App() {
   const [preview, setPreview] = useState<PreviewState>({
     open: false,
     gradeCode: '',
-    students: [],
-    index: 0,
-    htmlDoc: '',
-    currentPath: '',
+    studentNo: null,
+    classData: null,
   });
   const previewRef = useRef(preview);
   previewRef.current = preview;
@@ -69,9 +72,15 @@ export function App() {
     });
   }, []);
 
-  // Keep selectedGrade valid whenever state.classes changes
+  // Keep selectedGrade valid and preserve cached binary assets across lightweight IPC updates
   const applyState = useCallback((next: AppStateSnapshot) => {
-    setState(next);
+    setState((prev) => {
+      const mergedAssets =
+        next.assets && next.assets.logoSealDataUri
+          ? next.assets
+          : prev?.assets ?? next.assets;
+      return { ...next, assets: mergedAssets };
+    });
     setSelectedGrade((cur) => {
       if (cur && next.classes.some((c) => c.gradeCode === cur)) return cur;
       return next.classes[0]?.gradeCode ?? null;
@@ -97,12 +106,15 @@ export function App() {
       ) {
         setToast(
           initial.needsTemplateRefresh
-            ? 'Updating A5 report layout templates...'
-            : 'Refreshing A5 reports from workspace Consolidation/...'
+            ? 'Refreshing JSX A5 report templates...'
+            : 'Syncing A5 reports from workspace Consolidation/...'
         );
         const synced = await api.syncNow({ force: true });
         if (!active) return;
         applyState(synced);
+        if (synced.classes.length > 0) {
+          void syncAllHtmlFiles(api, synced.assets).catch(() => {});
+        }
         const last = synced.syncRuns[0];
         if (last) setToast(last.summary);
       }
@@ -110,14 +122,15 @@ export function App() {
 
     const unlistenState = api.onStateUpdated((next) => {
       applyState(next);
+      // Keep live JSX Preview synced immediately when Excel, Period, Date, or Promotion updates!
       const pv = previewRef.current;
-      if (pv.open && pv.currentPath) {
+      if (pv.open && pv.gradeCode) {
         void api
-          .readReportHtml(pv.currentPath, true)
-          .then((fresh) => {
-            if (fresh) {
-              setPreview((cur) => (cur.open ? { ...cur, htmlDoc: fresh } : cur));
-            }
+          .getClassReportData(pv.gradeCode)
+          .then((freshData) => {
+            setPreview((cur) =>
+              cur.open && cur.gradeCode === pv.gradeCode ? { ...cur, classData: freshData } : cur
+            );
           })
           .catch(() => {});
       }
@@ -131,6 +144,9 @@ export function App() {
       const res = await api.addDroppedPaths(paths);
       applyState(res.state);
       setActiveView('class');
+      if (res.ok && res.state.classes.length > 0) {
+        void syncAllHtmlFiles(api, res.state.assets).catch(() => {});
+      }
       setToast(
         res.ok
           ? `Copied ${res.added} source(s) into Consolidation/ and synced A5 reports.`
@@ -154,6 +170,7 @@ export function App() {
     if (res.ok && res.added > 0) {
       applyState(res.state);
       setActiveView('class');
+      void syncAllHtmlFiles(api, res.state.assets).catch(() => {});
       showToast(`Copied ${res.added} folder(s) into Consolidation/ and synced A5 reports.`);
     }
   }, [api, applyState, showToast]);
@@ -163,17 +180,15 @@ export function App() {
       const s = students[index];
       if (!s) return;
       try {
-        const htmlDoc = await api.readReportHtml(s.htmlPath, true);
+        const classData = await api.getClassReportData(gradeCode);
         setPreview({
           open: true,
           gradeCode,
-          students,
-          index,
-          htmlDoc,
-          currentPath: s.htmlPath,
+          studentNo: s.no,
+          classData,
         });
       } catch (err) {
-        showToast(`Could not load preview: ${String(err)}`);
+        showToast(`Could not load JSX preview: ${String(err)}`);
       }
     },
     [api, showToast]
@@ -217,7 +232,8 @@ export function App() {
       if (mode === 'output_only') {
         const rebuilt = await api.syncNow({ force: true });
         applyState(rebuilt);
-        showToast('Rebuilt fresh A5 reports from workspace Consolidation/.');
+        await syncAllHtmlFiles(api, rebuilt.assets);
+        showToast('Rebuilt fresh JSX A5 reports from workspace Consolidation/.');
       }
     },
     [api, applyState, confirmAction, showToast]
@@ -244,19 +260,24 @@ export function App() {
 
   return (
     <div className="app-shell">
+      {/* Embed Monotype Corsiva globally for live JSX Preview */}
+      {state.assets.corsivaFontFaceCss && <style>{state.assets.corsivaFontFaceCss}</style>}
+
       <Topbar
         state={state}
         printingAll={printingAll}
         onAddFolder={() => void handleAddFolder()}
         onPrintAll={async () => {
           setPrintingAll(true);
-          showToast('Compiling ordered A5 PDF for ALL classes (Primary -> Lower -> Higher)...');
+          showToast('Rendering ordered JSX A5 PDF for ALL classes (Primary -> Lower -> Higher)...');
           try {
-            const res = await api.printAllClasses(null);
+            const res = await printAllClassesFromJsx(api, null, state.assets);
             applyState(res.state);
             showToast(
               res.ok && !res.error
-                ? `Opened ordered A5 PDF (${res.classCount} classes, ${res.pageCount} pages) — press Cmd+P / Ctrl+P to print.`
+                ? res.usedHtmlFallback
+                  ? `Opened ordered A5 HTML (${res.classCount} classes) — press Cmd+P / Ctrl+P to print.`
+                  : `Opened ordered A5 PDF (${res.classCount} classes, ${res.pageCount} pages) — press Cmd+P / Ctrl+P to print.`
                 : `Print All error: ${res.error ?? 'Unknown error'}`
             );
           } catch (err) {
@@ -269,6 +290,9 @@ export function App() {
           showToast('Checking managed Consolidation folders for updates...');
           const next = await api.syncNow({ force: false });
           applyState(next);
+          if (next.classes.length > 0) {
+            void syncAllHtmlFiles(api, next.assets).catch(() => {});
+          }
           const last = next.syncRuns[0];
           if (last) showToast(last.summary);
         }}
@@ -356,24 +380,25 @@ export function App() {
       {/* Modals */}
       <PreviewModal
         open={preview.open}
-        gradeCode={preview.gradeCode}
-        students={preview.students}
-        index={preview.index}
-        htmlDoc={preview.htmlDoc}
+        classData={preview.classData}
+        studentNo={preview.studentNo}
+        assets={state.assets}
         onClose={() =>
-          setPreview((cur) => ({ ...cur, open: false, htmlDoc: '', currentPath: '' }))
+          setPreview({ open: false, gradeCode: '', studentNo: null, classData: null })
         }
-        onNavigate={(nextIdx) =>
-          void handleOpenPreview(preview.students, nextIdx, preview.gradeCode)
+        onSelectStudentNo={(nextNo) =>
+          setPreview((cur) => ({ ...cur, studentNo: nextNo }))
         }
         onPrint={async (gradeCode, studentNo) => {
-          showToast('Generating A5 3-Paper PDF for printing...');
+          showToast('Rendering JSX A5 3-Paper PDF for printing...');
           try {
-            const res = await api.printReport(gradeCode, studentNo);
-            if (res.state) applyState(res.state);
+            const res = await exportTargetPdfFromJsx(api, gradeCode, studentNo, true, state.assets);
+            applyState(res.state);
             showToast(
               res.ok && !res.error
-                ? 'Opened A5 3-Paper PDF in viewer — press Cmd+P / Ctrl+P to print.'
+                ? res.usedHtmlFallback
+                  ? 'Opened A5 HTML in browser — press Cmd+P / Ctrl+P to print.'
+                  : 'Opened A5 3-Paper PDF in viewer — press Cmd+P / Ctrl+P to print.'
                 : `Print failed: ${res.error ?? 'Unknown error'}`
             );
           } catch (err) {
@@ -382,8 +407,8 @@ export function App() {
         }}
         onSavePdf={async (gradeCode, studentNo) => {
           try {
-            const res = await api.exportTargetPdf(gradeCode, studentNo, true);
-            if (res.state) applyState(res.state);
+            const res = await exportTargetPdfFromJsx(api, gradeCode, studentNo, true, state.assets);
+            applyState(res.state);
             showToast(
               res.ok && res.pdfPath && !res.error
                 ? `Saved & opened A5 PDF: ${res.pdfPath}`
@@ -393,8 +418,8 @@ export function App() {
             showToast(`PDF export failed: ${String(err)}`);
           }
         }}
-        onOpenHtml={async (htmlPath) => {
-          const res = await api.openPath(htmlPath);
+        onOpenHtml={async (gradeCode, studentNo) => {
+          const res = await openStudentHtmlFromJsx(api, gradeCode, studentNo, state.assets);
           if (!res.ok && res.error) showToast(`Could not open HTML: ${res.error}`);
         }}
       />
@@ -409,7 +434,10 @@ export function App() {
 
       <ArchiveInspectModal data={inspectData} onClose={() => setInspectData(null)} />
 
-      <ConfirmModal options={confirmState?.options ?? null} onResolve={handleConfirmResolve} />
+      <ConfirmModal
+        options={confirmState?.options ?? null}
+        onResolve={handleConfirmResolve}
+      />
     </div>
   );
 }

@@ -2,7 +2,7 @@
   "name": "spins-report-studio-tauri",
   "version": "2.0.0",
   "private": true,
-  "description": "SpInS Interactional School — Academic Report Studio (Rust + Tauri v2 + React + Typst)",
+  "description": "SpInS Interactional School — Academic Report Studio (Rust + Tauri v2 + Fully JSX)",
   "type": "module",
   "scripts": {
     "dev": "vite",

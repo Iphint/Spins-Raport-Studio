@@ -1,6 +1,7 @@
-//! SyncManager (A5 3-Paper Only): orchestrates Managed Consolidation Workspace
-//! (<OutputDir>/Consolidation/), incremental SHA-256 sync, A5 HTML rendering,
-//! parallel native Typst A5 PDF export, `notify` Auto-Watch, and native ZIP export.
+//! SyncManager (Fully JSX A5 3-Paper Architecture):
+//! Orchestrates Managed Consolidation Workspace (<OutputDir>/Consolidation/),
+//! incremental SHA-256 Excel sync, SQLite storage, JSX report data serving,
+//! headless Chromium/Edge A5 PDF rendering, `notify` Auto-Watch, and native ZIP export.
 
 use crate::core::database::SpinsDatabase;
 use crate::core::excel_parser::parse_workbook;
@@ -10,14 +11,14 @@ use crate::formatters::{
 };
 use crate::models::{
     AppAssetsDTO, AppStateSnapshot, ArchiveEntryDTO, ArchiveInspectDTO, AuditIssue, AuditTotals,
-    ClassSummaryDTO, ClassWorkbookData, ExportProgressEvent, ResolvedReportOptions, SchoolLevel,
-    Severity, StoredFileRecord, StudentRecord, StudentSummaryDTO, SyncRunRecord,
+    ClassReportDataDTO, ClassSummaryDTO, ClassWorkbookData, ExportProgressEvent, HtmlWriteEntry,
+    PdfRenderJobDTO, ResolvedReportOptions, SchoolLevel, Severity, StoredFileRecord,
+    StudentSummaryDTO, SyncRunRecord,
 };
-use crate::renderers::assets::logo_cambridge_dark_data_uri;
-use crate::renderers::html_a5::write_class_a5_reports_to_output;
-use crate::renderers::pdf_typst::{
-    export_multi_class_a5_pdf_to_file, export_students_a5_pdf_to_file,
+use crate::renderers::assets::{
+    corsiva_font_face_css, logo_cambridge_dark_data_uri, logo_seal_data_uri,
 };
+use crate::renderers::pdf_browser::render_html_to_pdf_file;
 use crate::services::archive_service::{
     delete_archive as delete_archive_dir, inspect_archive_db, list_archives, normalize_year_label,
     restore_consolidation_from_archive, save_term_archive,
@@ -38,17 +39,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-pub const A5_TEMPLATE_VERSION: &str = "a5_v4_padding_period_gap";
+pub const A5_TEMPLATE_VERSION: &str = "jsx_a5_v1";
 
 pub type StateCallback = Arc<dyn Fn(&AppStateSnapshot) + Send + Sync>;
 pub type ProgressCallback = Arc<dyn Fn(&ExportProgressEvent) + Send + Sync>;
-
-struct PdfExportJob {
-    students: Vec<StudentRecord>,
-    opts: ResolvedReportOptions,
-    pdf_path: PathBuf,
-    label: String,
-}
 
 pub struct SyncManager {
     db: SpinsDatabase,
@@ -80,7 +74,8 @@ impl SyncManager {
 
     fn emit_state(&self) {
         if let Some(cb) = &self.on_state_changed {
-            let snap = self.get_state_snapshot();
+            // Omit ~326 KB static base64 assets on incremental broadcasts (cached on frontend)
+            let snap = self.build_state_snapshot(false);
             cb(&snap);
         }
     }
@@ -343,13 +338,18 @@ impl SyncManager {
         &self,
         wb: &ClassWorkbookData,
         output_dir: &Path,
-        inferred_days: Option<i64>,
+        _inferred_days: Option<i64>,
     ) -> Result<ClassSummaryDTO, String> {
-        let opts = self.db.resolve_report_options(&wb.grade_code, inferred_days);
-        let written_a5 = write_class_a5_reports_to_output(wb, output_dir, &opts)?;
+        let level_slug = safe_filename(wb.level.as_str());
+        let grade_slug = safe_filename(&format!("Grade_{}", wb.grade_code));
 
-        let level_slug = written_a5.level_slug;
-        let grade_slug = written_a5.grade_slug;
+        let html_dir = output_dir
+            .join("Reports_A5")
+            .join(&level_slug)
+            .join(&grade_slug);
+        fs::create_dir_all(&html_dir)
+            .map_err(|e| format!("Failed creating A5 report directory: {e}"))?;
+        let bundle_html_path = html_dir.join(format!("_ALL_{grade_slug}_A5.html"));
 
         let pdf_a5_dir = output_dir.join("PDF_A5").join(&level_slug).join(&grade_slug);
         let bundle_pdf_path = output_dir
@@ -358,13 +358,9 @@ impl SyncManager {
             .join(format!("{grade_slug}_ALL_A5.pdf"));
 
         let mut students_dto: Vec<StudentSummaryDTO> = Vec::with_capacity(wb.students.len());
-        for (i, s) in wb.students.iter().enumerate() {
-            let html_path = written_a5
-                .student_html_paths
-                .get(i)
-                .map(|(_, _, p)| p.clone())
-                .unwrap_or_default();
+        for s in &wb.students {
             let base = format!("{:02}_{}", s.no, safe_filename(&s.name));
+            let html_path = html_dir.join(format!("{base}_A5.html"));
             let pdf_path = pdf_a5_dir.join(format!("{base}_A5.pdf"));
             let pdf_exists = pdf_path.is_file();
 
@@ -407,8 +403,8 @@ impl SyncManager {
             grade_display: wb.grade_display.clone(),
             file_name: wb.file_name.clone(),
             source_file_path: wb.file_path.clone(),
-            folder_path: written_a5.folder_path.to_string_lossy().to_string(),
-            bundle_html_path: written_a5.bundle_html_path.to_string_lossy().to_string(),
+            folder_path: html_dir.to_string_lossy().to_string(),
+            bundle_html_path: bundle_html_path.to_string_lossy().to_string(),
             bundle_pdf_exists: bundle_pdf_path.is_file(),
             bundle_pdf_path: bundle_pdf_path.to_string_lossy().to_string(),
             promotion_enabled: promo_cfg.map(|p| p.enabled).unwrap_or(false),
@@ -440,7 +436,7 @@ impl SyncManager {
         let template_outdated = self.db.get_setting("a5_template_version").as_deref()
             != Some(A5_TEMPLATE_VERSION);
         let effective_force = force || template_outdated;
-        let should_pdf = export_pdf_override.unwrap_or_else(|| self.get_auto_pdf_on_sync());
+        let _ = export_pdf_override;
         let started_at = Utc::now().to_rfc3339();
         self.emit_state();
 
@@ -465,12 +461,11 @@ impl SyncManager {
         }
 
         let mut files_checked = 0usize;
-        let mut files_updated = 0usize;
-        let mut parsed_now: Vec<(i64, PathBuf, f64, i64, String, ClassWorkbookData)> = Vec::new();
         let mut touched_folders: HashSet<i64> = HashSet::new();
+        let mut to_parse: Vec<(i64, SchoolLevel, PathBuf, f64, i64, Option<String>)> = Vec::new();
 
-        // Phase 1: check hashes & parse changed workbooks
-        for (idx, (folder_id, level_hint, fp)) in all_targets.iter().enumerate() {
+        // Phase 1a: fast metadata & SHA-256 change detection
+        for (folder_id, level_hint, fp) in &all_targets {
             files_checked += 1;
             let fp_str = fp.to_string_lossy().to_string();
             valid_paths.insert(fp_str.clone());
@@ -492,10 +487,6 @@ impl SyncManager {
             let mut hash_opt: Option<String> = None;
 
             if let Some(prev) = existing_by_path.get(&fp_str) {
-                let html_ok = Path::new(&prev.class_summary.bundle_html_path).exists();
-                if !needs_parse && !html_ok {
-                    needs_parse = true;
-                }
                 if !needs_parse
                     && ((prev.mtime_ms - mtime_ms).abs() > 1.0 || prev.size_bytes != size_bytes)
                 {
@@ -512,32 +503,47 @@ impl SyncManager {
                 needs_parse = true;
             }
 
-            if !needs_parse {
-                continue;
+            if needs_parse {
+                to_parse.push((*folder_id, *level_hint, fp.clone(), mtime_ms, size_bytes, hash_opt));
             }
+        }
 
-            let fname = fp
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_default();
-            self.emit_progress(
-                "sync",
-                idx + 1,
-                all_targets.len(),
-                format!("Parsing {fname}..."),
-            );
+        // Phase 1b: parallel multi-core Excel workbook parsing via Rayon
+        let parse_total = to_parse.len();
+        let parse_done = AtomicUsize::new(0);
+        let prog_cb = self.on_progress.clone();
+        let parsed_now: Vec<(i64, PathBuf, f64, i64, String, ClassWorkbookData)> = to_parse
+            .into_par_iter()
+            .filter_map(|(folder_id, level_hint, fp, mtime_ms, size_bytes, hash_opt)| {
+                let sha = hash_opt.unwrap_or_else(|| sha256_file(&fp).unwrap_or_default());
+                let res = parse_workbook(&fp, Some(level_hint));
+                let c = parse_done.fetch_add(1, Ordering::Relaxed) + 1;
+                if let Some(ref f) = prog_cb {
+                    let fname = fp
+                        .file_name()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    f(&ExportProgressEvent {
+                        stage: "sync".to_string(),
+                        current: c,
+                        total: parse_total,
+                        message: format!("Parsed {fname} ({c}/{parse_total})..."),
+                    });
+                }
+                match res {
+                    Ok(wb) => Some((folder_id, fp, mtime_ms, size_bytes, sha, wb)),
+                    Err(e) => {
+                        eprintln!("Parse error on {}: {}", fp.display(), e);
+                        None
+                    }
+                }
+            })
+            .collect();
 
-            let sha = hash_opt.unwrap_or_else(|| sha256_file(fp).unwrap_or_default());
-            match parse_workbook(fp, Some(*level_hint)) {
-                Ok(wb) => {
-                    self.workbook_cache.insert(fp_str.clone(), wb.clone());
-                    parsed_now.push((*folder_id, fp.clone(), mtime_ms, size_bytes, sha, wb));
-                    files_updated += 1;
-                }
-                Err(e) => {
-                    eprintln!("Parse error on {}: {}", fp.display(), e);
-                }
-            }
+        let files_updated = parsed_now.len();
+        for (_, fp, _, _, _, wb) in &parsed_now {
+            self.workbook_cache
+                .insert(fp.to_string_lossy().to_string(), wb.clone());
         }
 
         // Remove records for deleted files
@@ -547,11 +553,9 @@ impl SyncManager {
         // Infer total school days across all parsed + cached records
         let inferred_days = self.compute_inferred_school_days();
 
-        // Phase 2: write A5 HTML reports & upsert DB records & schedule PDF reconciliation
-        let mut pdf_jobs: Vec<PdfExportJob> = Vec::new();
+        // Phase 2: upsert DB records (JSX frontend renders HTML & headless browser renders PDF)
         for (folder_id, fp, mtime_ms, size_bytes, sha, wb) in parsed_now {
             let fp_str = fp.to_string_lossy().to_string();
-            let opts = self.db.resolve_report_options(&wb.grade_code, inferred_days);
 
             if let Ok(summary) = self.build_class_summary(&wb, &output_dir, inferred_days) {
                 let rec = StoredFileRecord {
@@ -572,39 +576,11 @@ impl SyncManager {
                     last_parsed_at: Utc::now().to_rfc3339(),
                 };
                 self.db.upsert_file_record(&rec);
-
-                let bundle_p = PathBuf::from(&summary.bundle_pdf_path);
-                if should_pdf || bundle_p.exists() {
-                    pdf_jobs.push(PdfExportJob {
-                        students: wb.students.clone(),
-                        opts: opts.clone(),
-                        pdf_path: bundle_p,
-                        label: format!("{} (A5)", wb.grade_display),
-                    });
-                }
-                for (i, s_dto) in summary.students.iter().enumerate() {
-                    if let Some(stu) = wb.students.get(i) {
-                        let stu_p = PathBuf::from(&s_dto.pdf_path);
-                        if stu_p.exists() {
-                            pdf_jobs.push(PdfExportJob {
-                                students: vec![stu.clone()],
-                                opts: opts.clone(),
-                                pdf_path: stu_p,
-                                label: format!("{} (A5)", stu.name),
-                            });
-                        }
-                    }
-                }
             }
         }
 
         for fid in touched_folders {
             self.db.touch_source_folder_synced(fid);
-        }
-
-        // Phase 3: parallel native Typst PDF execution
-        if !pdf_jobs.is_empty() {
-            let _ = self.run_pdf_jobs(&pdf_jobs, "pdf");
         }
 
         // Phase 4: write audit_report.json & sync_runs log
@@ -662,36 +638,71 @@ impl SyncManager {
         snap
     }
 
-    fn run_pdf_jobs(&self, jobs: &[PdfExportJob], stage: &str) -> Result<usize, String> {
+    /// Runs JSX-generated HTML -> A5 PDF jobs via headless Chromium/Edge with bounded concurrency (max 4).
+    pub fn export_rendered_pdf_jobs(
+        &self,
+        jobs: &[PdfRenderJobDTO],
+        stage: &str,
+    ) -> Result<(usize, usize), String> {
+        if jobs.is_empty() {
+            return Ok((0, 0));
+        }
+        let output_dir = self
+            .get_output_dir()
+            .ok_or_else(|| "Output directory not set".to_string())?;
         let total = jobs.len();
         let done = AtomicUsize::new(0);
         let cb = self.on_progress.clone();
         let stage_s = stage.to_string();
 
-        let results: Vec<Result<(), String>> = jobs
-            .par_iter()
-            .map(|job| {
-                let res =
-                    export_students_a5_pdf_to_file(&job.students, &job.opts, &job.pdf_path)
-                        .map(|_| ());
-                let c = done.fetch_add(1, Ordering::Relaxed) + 1;
-                if let Some(ref f) = cb {
-                    f(&ExportProgressEvent {
-                        stage: stage_s.clone(),
-                        current: c,
-                        total,
-                        message: format!("Exporting A5 PDF ({c}/{total}): {}", job.label),
-                    });
-                }
-                res
-            })
-            .collect();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4.min(total))
+            .build()
+            .map_err(|e| format!("Failed creating PDF thread pool: {e}"))?;
+
+        let results: Vec<Result<usize, String>> = pool.install(|| {
+            jobs.par_iter()
+                .map(|job| {
+                    let pdf_p = PathBuf::from(&job.pdf_path);
+                    if !is_inside_dir(&pdf_p, &output_dir) {
+                        return Err(format!(
+                            "Refusing to write PDF outside workspace: {}",
+                            pdf_p.display()
+                        ));
+                    }
+                    if let Some(hp) = &job.html_path {
+                        let html_p = PathBuf::from(hp);
+                        if is_inside_dir(&html_p, &output_dir) {
+                            if let Some(parent) = html_p.parent() {
+                                let _ = fs::create_dir_all(parent);
+                            }
+                            let _ = fs::write(&html_p, &job.html);
+                        }
+                    }
+                    let res = render_html_to_pdf_file(&job.html, &pdf_p);
+                    let c = done.fetch_add(1, Ordering::Relaxed) + 1;
+                    if let Some(ref f) = cb {
+                        f(&ExportProgressEvent {
+                            stage: stage_s.clone(),
+                            current: c,
+                            total,
+                            message: format!("Exporting A5 PDF ({c}/{total}): {}", job.label),
+                        });
+                    }
+                    res
+                })
+                .collect()
+        });
 
         let mut ok_count = 0usize;
+        let mut total_pages = 0usize;
         let mut first_err: Option<String> = None;
         for r in results {
             match r {
-                Ok(()) => ok_count += 1,
+                Ok(pages) => {
+                    ok_count += 1;
+                    total_pages += pages;
+                }
                 Err(e) => {
                     if first_err.is_none() {
                         first_err = Some(e);
@@ -704,7 +715,141 @@ impl SyncManager {
                 return Err(e);
             }
         }
-        Ok(ok_count)
+        Ok((ok_count, total_pages))
+    }
+
+    pub fn write_rendered_html_files(&self, files: &[HtmlWriteEntry]) -> Result<usize, String> {
+        let output_dir = self
+            .get_output_dir()
+            .ok_or_else(|| "Output directory not set".to_string())?;
+        let mut written = 0usize;
+        for entry in files {
+            let p = PathBuf::from(&entry.file_path);
+            if !is_inside_dir(&p, &output_dir) {
+                return Err(format!(
+                    "Refusing to write HTML outside workspace: {}",
+                    p.display()
+                ));
+            }
+            if let Some(parent) = p.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed creating HTML directory: {e}"))?;
+            }
+            fs::write(&p, &entry.html)
+                .map_err(|e| format!("Failed writing HTML '{}': {e}", p.display()))?;
+            written += 1;
+        }
+        Ok(written)
+    }
+
+    /// Returns full student records + resolved options + output paths for one class so React JSX can render it.
+    pub fn get_class_report_data(&mut self, grade_code: &str) -> Result<ClassReportDataDTO, String> {
+        let rec = self
+            .db
+            .list_file_records()
+            .into_iter()
+            .find(|r| r.grade_code == grade_code)
+            .ok_or_else(|| format!("Class '{grade_code}' not found"))?;
+        let wb = self
+            .ensure_workbook_loaded(&rec.file_path, rec.level)
+            .ok_or_else(|| format!("Source Excel workbook missing for '{grade_code}'"))?;
+        let inferred_days = self.compute_inferred_school_days();
+        let options = self.db.resolve_report_options(&wb.grade_code, inferred_days);
+
+        Ok(ClassReportDataDTO {
+            level: rec.level,
+            level_slug: rec.class_summary.level_slug,
+            grade_code: rec.grade_code,
+            grade_slug: rec.class_summary.grade_slug,
+            grade_display: rec.grade_display,
+            bundle_html_path: rec.class_summary.bundle_html_path,
+            bundle_pdf_path: rec.class_summary.bundle_pdf_path,
+            student_html_paths: rec
+                .class_summary
+                .students
+                .iter()
+                .map(|s| s.html_path.clone())
+                .collect(),
+            student_pdf_paths: rec
+                .class_summary
+                .students
+                .iter()
+                .map(|s| s.pdf_path.clone())
+                .collect(),
+            students: wb.students,
+            options,
+        })
+    }
+
+    /// Returns ordered report data for all classes (Primary -> Lower -> Higher) or a specific level.
+    pub fn get_all_report_data(
+        &mut self,
+        level_filter: Option<SchoolLevel>,
+    ) -> Result<Vec<ClassReportDataDTO>, String> {
+        let mut records = self.db.list_file_records();
+        records.sort_by(|a, b| natural_grade_sort(&a.class_summary, &b.class_summary));
+        let filtered: Vec<StoredFileRecord> = records
+            .into_iter()
+            .filter(|r| level_filter.map(|lvl| r.level == lvl).unwrap_or(true))
+            .collect();
+        let inferred_days = self.compute_inferred_school_days();
+
+        let mut out = Vec::with_capacity(filtered.len());
+        for rec in filtered {
+            if let Some(wb) = self.ensure_workbook_loaded(&rec.file_path, rec.level) {
+                let options = self.db.resolve_report_options(&wb.grade_code, inferred_days);
+                out.push(ClassReportDataDTO {
+                    level: rec.level,
+                    level_slug: rec.class_summary.level_slug,
+                    grade_code: rec.grade_code,
+                    grade_slug: rec.class_summary.grade_slug,
+                    grade_display: rec.grade_display,
+                    bundle_html_path: rec.class_summary.bundle_html_path,
+                    bundle_pdf_path: rec.class_summary.bundle_pdf_path,
+                    student_html_paths: rec
+                        .class_summary
+                        .students
+                        .iter()
+                        .map(|s| s.html_path.clone())
+                        .collect(),
+                    student_pdf_paths: rec
+                        .class_summary
+                        .students
+                        .iter()
+                        .map(|s| s.pdf_path.clone())
+                        .collect(),
+                    students: wb.students,
+                    options,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn resolve_ordered_pdf_path(
+        &self,
+        level_filter: Option<SchoolLevel>,
+    ) -> Result<(PathBuf, PathBuf), String> {
+        let output_dir = self
+            .get_output_dir()
+            .ok_or_else(|| "Output directory not set".to_string())?;
+        let scope_slug = match level_filter {
+            Some(lvl) => safe_filename(lvl.as_str()),
+            None => "ALL_CLASSES".to_string(),
+        };
+        let pdf_path = output_dir
+            .join("PDF_A5")
+            .join(format!("_PRINT_ALL_{scope_slug}_A5.pdf"));
+        let html_path = output_dir
+            .join("Reports_A5")
+            .join(format!("_PRINT_ALL_{scope_slug}_A5.html"));
+        Ok((pdf_path, html_path))
+    }
+
+    pub fn notify_state_changed(&self) -> AppStateSnapshot {
+        let snap = self.get_state_snapshot();
+        self.emit_state();
+        snap
     }
 
     fn ensure_workbook_loaded(
@@ -836,118 +981,6 @@ impl SyncManager {
         snap
     }
 
-    /// Generate fresh A5 3-Paper PDF for either a single student (`student_no = Some(n)`)
-    /// or the entire class bundle (`student_no = None`). Path-independent & reliable!
-    pub fn export_target_a5_pdf(
-        &mut self,
-        grade_code: &str,
-        student_no: Option<usize>,
-    ) -> Result<(PathBuf, AppStateSnapshot), String> {
-        let rec = self
-            .db
-            .list_file_records()
-            .into_iter()
-            .find(|r| r.grade_code == grade_code)
-            .ok_or_else(|| format!("Class '{grade_code}' not found"))?;
-        let wb = self
-            .ensure_workbook_loaded(&rec.file_path, rec.level)
-            .ok_or_else(|| format!("Source Excel workbook missing for '{grade_code}'"))?;
-        let inferred_days = self.compute_inferred_school_days();
-        let opts = self.db.resolve_report_options(&wb.grade_code, inferred_days);
-
-        let pdf_path = if let Some(no) = student_no {
-            let stu_idx = wb
-                .students
-                .iter()
-                .position(|s| s.no == no)
-                .ok_or_else(|| format!("Student #{no} not found in {grade_code}"))?;
-            let stu = &wb.students[stu_idx];
-            let s_dto = rec
-                .class_summary
-                .students
-                .get(stu_idx)
-                .ok_or_else(|| format!("Student summary #{no} missing"))?;
-            let out_pdf = PathBuf::from(&s_dto.pdf_path);
-            export_students_a5_pdf_to_file(&[stu.clone()], &opts, &out_pdf)?;
-            out_pdf
-        } else {
-            let out_pdf = PathBuf::from(&rec.class_summary.bundle_pdf_path);
-            export_students_a5_pdf_to_file(&wb.students, &opts, &out_pdf)?;
-            out_pdf
-        };
-
-        let snap = self.get_state_snapshot();
-        self.emit_state();
-        Ok((pdf_path, snap))
-    }
-
-    pub fn export_class_pdf(
-        &mut self,
-        grade_code: &str,
-        mode: &str,
-    ) -> Result<(usize, PathBuf, AppStateSnapshot), String> {
-        let rec = self
-            .db
-            .list_file_records()
-            .into_iter()
-            .find(|r| r.grade_code == grade_code)
-            .ok_or_else(|| format!("Class '{grade_code}' not found"))?;
-        let wb = self
-            .ensure_workbook_loaded(&rec.file_path, rec.level)
-            .ok_or_else(|| format!("Source workbook missing for '{grade_code}'"))?;
-        let inferred_days = self.compute_inferred_school_days();
-        let opts = self.db.resolve_report_options(&wb.grade_code, inferred_days);
-
-        let bundle_pdf = PathBuf::from(&rec.class_summary.bundle_pdf_path);
-        let mut jobs = vec![PdfExportJob {
-            students: wb.students.clone(),
-            opts: opts.clone(),
-            pdf_path: bundle_pdf.clone(),
-            label: format!("{} (Class Bundle)", wb.grade_display),
-        }];
-
-        if mode == "both" {
-            for (i, s_dto) in rec.class_summary.students.iter().enumerate() {
-                if let Some(stu) = wb.students.get(i) {
-                    jobs.push(PdfExportJob {
-                        students: vec![stu.clone()],
-                        opts: opts.clone(),
-                        pdf_path: PathBuf::from(&s_dto.pdf_path),
-                        label: stu.name.clone(),
-                    });
-                }
-            }
-        }
-
-        let count = self.run_pdf_jobs(&jobs, "pdf")?;
-        let snap = self.get_state_snapshot();
-        self.emit_state();
-        Ok((count, bundle_pdf, snap))
-    }
-
-    pub fn export_all_class_pdfs(&mut self) -> Result<(usize, AppStateSnapshot), String> {
-        let records = self.db.list_file_records();
-        let inferred_days = self.compute_inferred_school_days();
-        let mut jobs: Vec<PdfExportJob> = Vec::new();
-
-        for rec in records {
-            if let Some(wb) = self.ensure_workbook_loaded(&rec.file_path, rec.level) {
-                let opts = self.db.resolve_report_options(&wb.grade_code, inferred_days);
-                jobs.push(PdfExportJob {
-                    students: wb.students,
-                    opts,
-                    pdf_path: PathBuf::from(&rec.class_summary.bundle_pdf_path),
-                    label: wb.grade_display,
-                });
-            }
-        }
-
-        let count = self.run_pdf_jobs(&jobs, "pdf")?;
-        let snap = self.get_state_snapshot();
-        self.emit_state();
-        Ok((count, snap))
-    }
-
     pub fn export_class_zip(
         &self,
         level_slug: &str,
@@ -957,66 +990,6 @@ impl SyncManager {
             .get_output_dir()
             .ok_or_else(|| "Output directory not set".to_string())?;
         create_class_zip_archive(&output_dir, level_slug, grade_slug)
-    }
-
-    /// Generates ONE ordered A5 3-Paper PDF containing ALL classes (or a specific school level)
-    /// in strict order: Primary (1P..6S) -> Lower (7P..9S) -> Higher (10P..12), students #01..#N.
-    pub fn export_all_classes_ordered_pdf(
-        &mut self,
-        level_filter: Option<SchoolLevel>,
-    ) -> Result<(PathBuf, usize, usize, AppStateSnapshot), String> {
-        let output_dir = self
-            .get_output_dir()
-            .ok_or_else(|| "Output directory not set".to_string())?;
-
-        let mut records = self.db.list_file_records();
-        records.sort_by(|a, b| natural_grade_sort(&a.class_summary, &b.class_summary));
-
-        let filtered: Vec<StoredFileRecord> = records
-            .into_iter()
-            .filter(|r| level_filter.map(|lvl| r.level == lvl).unwrap_or(true))
-            .collect();
-
-        if filtered.is_empty() {
-            return Err("No synced classes found for Print All.".to_string());
-        }
-
-        let inferred_days = self.compute_inferred_school_days();
-        let mut groups: Vec<(Vec<StudentRecord>, ResolvedReportOptions)> =
-            Vec::with_capacity(filtered.len());
-
-        for (idx, rec) in filtered.iter().enumerate() {
-            self.emit_progress(
-                "print-all",
-                idx + 1,
-                filtered.len(),
-                format!("Loading {} ({}/{})...", rec.grade_display, idx + 1, filtered.len()),
-            );
-            if let Some(wb) = self.ensure_workbook_loaded(&rec.file_path, rec.level) {
-                let opts = self.db.resolve_report_options(&wb.grade_code, inferred_days);
-                groups.push((wb.students, opts));
-            }
-        }
-
-        let class_count = groups.len();
-        let scope_slug = match level_filter {
-            Some(lvl) => safe_filename(lvl.as_str()),
-            None => "ALL_CLASSES".to_string(),
-        };
-        let out_pdf = output_dir
-            .join("PDF_A5")
-            .join(format!("_PRINT_ALL_{scope_slug}_A5.pdf"));
-
-        self.emit_progress(
-            "print-all",
-            class_count,
-            class_count,
-            format!("Compiling ordered A5 PDF for {class_count} class(es)..."),
-        );
-        let page_count = export_multi_class_a5_pdf_to_file(&groups, &out_pdf)?;
-        let snap = self.get_state_snapshot();
-        self.emit_state();
-        Ok((out_pdf, class_count, page_count, snap))
     }
 
     // --- Archive & Backup ---
@@ -1142,6 +1115,10 @@ impl SyncManager {
     }
 
     pub fn get_state_snapshot(&self) -> AppStateSnapshot {
+        self.build_state_snapshot(true)
+    }
+
+    fn build_state_snapshot(&self, include_assets: bool) -> AppStateSnapshot {
         let source_folders = self.db.list_source_folders();
         let records = self.db.list_file_records();
         let sync_runs = self.db.list_sync_runs(20);
@@ -1236,8 +1213,18 @@ impl SyncManager {
                 empty_attendance,
             },
             issues: all_issues,
-            assets: AppAssetsDTO {
-                logo_dark_data_uri: logo_cambridge_dark_data_uri().to_string(),
+            assets: if include_assets {
+                AppAssetsDTO {
+                    logo_dark_data_uri: logo_cambridge_dark_data_uri().to_string(),
+                    logo_seal_data_uri: logo_seal_data_uri().to_string(),
+                    corsiva_font_face_css: corsiva_font_face_css().to_string(),
+                }
+            } else {
+                AppAssetsDTO {
+                    logo_dark_data_uri: String::new(),
+                    logo_seal_data_uri: String::new(),
+                    corsiva_font_face_css: String::new(),
+                }
             },
         }
     }

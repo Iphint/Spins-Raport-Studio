@@ -2,6 +2,14 @@ import { useState } from 'react';
 import type { TauriDesktopBridge } from '../api/tauriBridge';
 import type { ConfirmOptions } from '../components/ConfirmModal';
 import type { AppStateSnapshot } from '../shared/types';
+import {
+  exportAllClassPdfsFromJsx,
+  exportClassPdfFromJsx,
+  exportClassZipFromJsx,
+  exportTargetPdfFromJsx,
+  printAllClassesFromJsx,
+  syncAllHtmlFiles,
+} from '../reports/jsxReportService';
 import { fmtTime } from '../utils/format';
 
 interface FoldersViewProps {
@@ -47,10 +55,11 @@ export function FoldersView({
           <button
             className="btn"
             onClick={async () => {
-              onToast('Rebuilding all A5 3-Paper report cards from managed Consolidation folders...');
+              onToast('Rebuilding all JSX A5 3-Paper report cards from managed Consolidation folders...');
               const next = await api.syncNow({ force: true });
               onStateChange(next);
-              onToast('Full A5 rebuild complete.');
+              await syncAllHtmlFiles(api, next.assets);
+              onToast('Full JSX A5 rebuild complete.');
             }}
           >
             Force Rebuild All
@@ -60,9 +69,9 @@ export function FoldersView({
             disabled={exportingAll || state.classes.length === 0}
             onClick={async () => {
               setExportingAll(true);
-              onToast('Exporting A5 3-Paper PDFs for all classes using native Typst engine...');
+              onToast('Exporting JSX A5 3-Paper PDFs for all classes...');
               try {
-                const res = await api.exportAllClassPdfs();
+                const res = await exportAllClassPdfsFromJsx(api, state.assets);
                 onStateChange(res.state);
                 onToast(
                   res.ok
@@ -106,11 +115,13 @@ export function FoldersView({
                     `Compiling ordered A5 PDF for ${target ?? 'ALL classes'}...`
                   );
                   try {
-                    const res = await api.printAllClasses(target);
+                    const res = await printAllClassesFromJsx(api, target, state.assets);
                     onStateChange(res.state);
                     onToast(
                       res.ok && !res.error
-                        ? `Opened ordered A5 PDF (${res.classCount} classes, ${res.pageCount} pages) — press Cmd+P / Ctrl+P to print.`
+                        ? res.usedHtmlFallback
+                          ? `Opened ordered A5 HTML (${res.classCount} classes) — press Cmd+P / Ctrl+P to print.`
+                          : `Opened ordered A5 PDF (${res.classCount} classes, ${res.pageCount} pages) — press Cmd+P / Ctrl+P to print.`
                         : `Print All error: ${res.error ?? 'Unknown error'}`
                     );
                   } catch (err) {
@@ -165,8 +176,14 @@ export function FoldersView({
                             setBusyKey(`print:${c.gradeCode}`);
                             onToast(`Preparing ordered A5 PDF for ${c.gradeDisplay}...`);
                             try {
-                              const res = await api.printReport(c.gradeCode, null);
-                              if (res.state) onStateChange(res.state);
+                              const res = await exportTargetPdfFromJsx(
+                                api,
+                                c.gradeCode,
+                                null,
+                                true,
+                                state.assets
+                              );
+                              onStateChange(res.state);
                               onToast(
                                 res.ok && !res.error
                                   ? `Opened ${c.gradeDisplay} A5 PDF — press Cmd+P / Ctrl+P to print.`
@@ -189,7 +206,13 @@ export function FoldersView({
                               `Exporting A5 PDFs (class bundle + all students) for ${c.gradeDisplay}...`
                             );
                             try {
-                              const res = await api.exportClassPdf(c.gradeCode, 'both', false);
+                              const res = await exportClassPdfFromJsx(
+                                api,
+                                c.gradeCode,
+                                'both',
+                                false,
+                                state.assets
+                              );
                               onStateChange(res.state);
                               onToast(
                                 res.ok
@@ -210,8 +233,14 @@ export function FoldersView({
                           onClick={async () => {
                             setBusyKey(`open:${c.gradeCode}`);
                             try {
-                              const res = await api.exportTargetPdf(c.gradeCode, null, true);
-                              if (res.state) onStateChange(res.state);
+                              const res = await exportTargetPdfFromJsx(
+                                api,
+                                c.gradeCode,
+                                null,
+                                true,
+                                state.assets
+                              );
+                              onStateChange(res.state);
                               onToast(
                                 res.ok && !res.error
                                   ? `Opened ${c.gradeDisplay} A5 PDF.`
@@ -231,7 +260,13 @@ export function FoldersView({
                           onClick={async () => {
                             setBusyKey(`zip:${c.gradeCode}`);
                             try {
-                              const res = await api.exportClassZip(c.levelSlug, c.gradeSlug);
+                              const res = await exportClassZipFromJsx(
+                                api,
+                                c.gradeCode,
+                                c.levelSlug,
+                                c.gradeSlug,
+                                state.assets
+                              );
                               if (res.ok && res.zipPath) {
                                 onToast(`Saved ${c.gradeDisplay} A5 ZIP to ${res.zipPath}`);
                               } else if (res.error) {

@@ -9,6 +9,12 @@ import {
   MoreDotsIcon,
   PrinterIcon,
 } from '../components/Icons';
+import {
+  exportClassPdfFromJsx,
+  exportClassZipFromJsx,
+  exportTargetPdfFromJsx,
+  openStudentHtmlFromJsx,
+} from '../reports/jsxReportService';
 import type { AppStateSnapshot, StudentSummaryDTO } from '../shared/types';
 
 interface ClassViewProps {
@@ -214,11 +220,13 @@ export function ClassView({
                 `Generating fresh A5 3-Paper PDF for ${cls.gradeDisplay} (${cls.students.length * 3} pages)...`
               );
               try {
-                const res = await api.printReport(cls.gradeCode, null);
-                if (res.state) onStateChange(res.state);
+                const res = await exportTargetPdfFromJsx(api, cls.gradeCode, null, true, state.assets);
+                onStateChange(res.state);
                 onToast(
                   res.ok && !res.error
-                    ? `Opened ${cls.gradeDisplay} A5 PDF (${cls.students.length * 3} pages) — press Cmd+P / Ctrl+P to print.`
+                    ? res.usedHtmlFallback
+                      ? `Opened ${cls.gradeDisplay} A5 HTML — press Cmd+P / Ctrl+P to print.`
+                      : `Opened ${cls.gradeDisplay} A5 PDF (${res.pageCount || cls.students.length * 3} pages) — press Cmd+P / Ctrl+P to print.`
                     : `Print error: ${res.error ?? 'Unknown error'}`
                 );
               } catch (err) {
@@ -237,10 +245,10 @@ export function ClassView({
             onClick={async () => {
               setExportingClassPdf(true);
               onToast(
-                `Exporting A5 3-Paper PDFs (class bundle + ${cls.students.length} students) for ${cls.gradeDisplay}...`
+                `Exporting JSX A5 3-Paper PDFs (class bundle + ${cls.students.length} students) for ${cls.gradeDisplay}...`
               );
               try {
-                const res = await api.exportClassPdf(cls.gradeCode, 'both', false);
+                const res = await exportClassPdfFromJsx(api, cls.gradeCode, 'both', false, state.assets);
                 onStateChange(res.state);
                 onToast(
                   res.ok
@@ -264,8 +272,8 @@ export function ClassView({
             onClick={async () => {
               setOpeningClassPdf(true);
               try {
-                const res = await api.exportTargetPdf(cls.gradeCode, null, true);
-                if (res.state) onStateChange(res.state);
+                const res = await exportTargetPdfFromJsx(api, cls.gradeCode, null, true, state.assets);
+                onStateChange(res.state);
                 onToast(
                   res.ok && !res.error
                     ? `Opened class A5 PDF: ${res.pdfPath}`
@@ -285,7 +293,13 @@ export function ClassView({
             className="btn"
             onClick={async () => {
               try {
-                const res = await api.exportClassZip(cls.levelSlug, cls.gradeSlug);
+                const res = await exportClassZipFromJsx(
+                  api,
+                  cls.gradeCode,
+                  cls.levelSlug,
+                  cls.gradeSlug,
+                  state.assets
+                );
                 if (res.ok && res.zipPath) onToast(`Saved A5 ZIP archive to ${res.zipPath}`);
                 else if (res.error) onToast(`ZIP export error: ${res.error}`);
               } catch (err) {
@@ -541,11 +555,19 @@ export function ClassView({
                             setPrintingStuNo(s.no);
                             onToast(`Preparing A5 3-Paper PDF for ${s.name}...`);
                             try {
-                              const res = await api.printReport(cls.gradeCode, s.no);
-                              if (res.state) onStateChange(res.state);
+                              const res = await exportTargetPdfFromJsx(
+                                api,
+                                cls.gradeCode,
+                                s.no,
+                                true,
+                                state.assets
+                              );
+                              onStateChange(res.state);
                               onToast(
                                 res.ok && !res.error
-                                  ? `Opened A5 PDF for ${s.name} — press Cmd+P / Ctrl+P to print.`
+                                  ? res.usedHtmlFallback
+                                    ? `Opened A5 HTML for ${s.name} — press Cmd+P / Ctrl+P to print.`
+                                    : `Opened A5 PDF for ${s.name} — press Cmd+P / Ctrl+P to print.`
                                   : `Print error: ${res.error ?? 'Unknown error'}`
                               );
                             } catch (err) {
@@ -590,8 +612,14 @@ export function ClassView({
                 setDropdown(null);
                 onToast(`Generating & opening A5 3-Paper PDF for ${target.name}...`);
                 try {
-                  const res = await api.exportTargetPdf(cls.gradeCode, target.no, true);
-                  if (res.state) onStateChange(res.state);
+                  const res = await exportTargetPdfFromJsx(
+                    api,
+                    cls.gradeCode,
+                    target.no,
+                    true,
+                    state.assets
+                  );
+                  onStateChange(res.state);
                   onToast(
                     res.ok && !res.error
                       ? `Saved & opened A5 PDF: ${res.pdfPath}`
@@ -613,7 +641,12 @@ export function ClassView({
               onClick={async () => {
                 const target = dropdown.student;
                 setDropdown(null);
-                const res = await api.openPath(target.htmlPath);
+                const res = await openStudentHtmlFromJsx(
+                  api,
+                  cls.gradeCode,
+                  target.no,
+                  state.assets
+                );
                 if (!res.ok && res.error) onToast(`Could not open HTML: ${res.error}`);
               }}
             >

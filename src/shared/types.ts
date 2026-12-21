@@ -1,7 +1,12 @@
+/**
+ * Shared TypeScript DTO contracts between the Rust Tauri backend and React JSX frontend.
+ */
+
 export type SchoolLevel = 'Primary' | 'Lower' | 'Higher' | 'Other';
+export type Severity = 'ERROR' | 'WARNING' | 'INFO';
 
 export interface AuditIssue {
-  severity: 'ERROR' | 'WARNING' | 'INFO';
+  severity: Severity;
   code: string;
   level: SchoolLevel;
   grade: string;
@@ -11,6 +16,81 @@ export interface AuditIssue {
   cell: string;
   rawValue: string;
   message: string;
+}
+
+export interface SubjectEntryDTO {
+  name: string;
+  markValue: number | null;
+  markDisplay: string;
+  grade: string;
+  rawMark: string;
+  excelCachedGrade: string;
+}
+
+export interface NamedGradeItemDTO {
+  name: string;
+  grade: string;
+}
+
+export interface StudentRecordDTO {
+  no: number;
+  rowNum: number;
+  name: string;
+  level: SchoolLevel;
+  gradeCode: string;
+  gradeDisplay: string;
+  schoolName: string;
+  academicYear: string;
+  reportTitle: string;
+  subjects: SubjectEntryDTO[];
+  spinsPrograms: NamedGradeItemDTO[];
+  extracurriculars: NamedGradeItemDTO[];
+  activities: NamedGradeItemDTO[];
+  attendance: string;
+  attendanceDays: number | null;
+  punctuality: string;
+  conduct: string;
+  neatness: string;
+  comment: string;
+  subjectsAssessed: number;
+  totalSubjects: number;
+  totalMarksDisplay: string;
+  averageMarksDisplay: string;
+  overallGrade: string;
+}
+
+export interface ResolvedReportOptionsDTO {
+  reportPeriod: string;
+  issueDate: string;
+  totalSchoolDays: number | null;
+  promotionEnabled: boolean;
+  promotionText: string;
+}
+
+export interface ClassReportDataDTO {
+  level: SchoolLevel;
+  levelSlug: string;
+  gradeCode: string;
+  gradeSlug: string;
+  gradeDisplay: string;
+  bundleHtmlPath: string;
+  bundlePdfPath: string;
+  studentHtmlPaths: string[];
+  studentPdfPaths: string[];
+  students: StudentRecordDTO[];
+  options: ResolvedReportOptionsDTO;
+}
+
+export interface HtmlWriteEntry {
+  filePath: string;
+  html: string;
+}
+
+export interface PdfRenderJobDTO {
+  html: string;
+  pdfPath: string;
+  htmlPath: string | null;
+  label: string;
 }
 
 export interface SourceFolderRecord {
@@ -88,7 +168,7 @@ export interface ClassSummaryDTO {
 export interface ArchiveEntryDTO {
   id: string;
   academicYear: string;
-  term: string;
+  term: 'half_yearly' | 'semester_2';
   termLabel: string;
   dbPath: string;
   folderPath: string;
@@ -131,6 +211,12 @@ export interface ArchiveInspectDTO {
   classes: ArchiveInspectClassDTO[];
 }
 
+export interface AppAssetsDTO {
+  logoDarkDataUri: string;
+  logoSealDataUri: string;
+  corsivaFontFaceCss: string;
+}
+
 export interface AppStateSnapshot {
   outputDir: string | null;
   autoWatch: boolean;
@@ -156,9 +242,7 @@ export interface AppStateSnapshot {
     emptyAttendance: number;
   };
   issues: AuditIssue[];
-  assets: {
-    logoDarkDataUri: string;
-  };
+  assets: AppAssetsDTO;
 }
 
 export interface ExportProgressEvent {
@@ -166,6 +250,24 @@ export interface ExportProgressEvent {
   current: number;
   total: number;
   message: string;
+}
+
+export interface RenderedPdfResult {
+  ok: boolean;
+  pdfPath?: string;
+  pageCount: number;
+  usedHtmlFallback: boolean;
+  state: AppStateSnapshot;
+  error?: string;
+}
+
+export interface BatchPdfResult {
+  ok: boolean;
+  pdfCount: number;
+  pageCount: number;
+  pdfPath?: string;
+  state: AppStateSnapshot;
+  error?: string;
 }
 
 export interface SpinsDesktopAPI {
@@ -182,31 +284,24 @@ export interface SpinsDesktopAPI {
   saveAllPromotions: (enabled: boolean) => Promise<AppStateSnapshot>;
   deleteClass: (gradeCode: string, deleteSourceFile: boolean) => Promise<{ ok: boolean; state: AppStateSnapshot; error?: string }>;
   resetData: (mode: 'output_only' | 'full') => Promise<AppStateSnapshot>;
-  exportClassPdf: (
-    gradeCode: string,
-    mode: 'class' | 'both',
+
+  // Fully JSX Report Data & Headless PDF Bridge
+  getClassReportData: (gradeCode: string) => Promise<ClassReportDataDTO>;
+  getAllReportData: (levelFilter?: string | null) => Promise<ClassReportDataDTO[]>;
+  resolveOrderedPdfPath: (levelFilter?: string | null) => Promise<{ pdfPath: string; htmlPath: string }>;
+  writeRenderedHtmlFiles: (files: HtmlWriteEntry[]) => Promise<number>;
+  exportRenderedPdf: (
+    html: string,
+    pdfPath: string,
+    htmlPath: string | null,
+    label: string,
     openAfter?: boolean
-  ) => Promise<{ ok: boolean; pdfCount: number; pdfPath?: string; state: AppStateSnapshot; error?: string }>;
-  exportAllClassPdfs: () => Promise<{ ok: boolean; pdfCount: number; state: AppStateSnapshot; error?: string }>;
-  exportTargetPdf: (
-    gradeCode: string,
-    studentNo: number | null,
-    openAfter?: boolean
-  ) => Promise<{ ok: boolean; pdfPath?: string; state?: AppStateSnapshot; error?: string }>;
-  printReport: (
-    gradeCode: string,
-    studentNo: number | null
-  ) => Promise<{ ok: boolean; pdfPath?: string; state?: AppStateSnapshot; error?: string }>;
-  printAllClasses: (
-    levelFilter?: string | null
-  ) => Promise<{
-    ok: boolean;
-    classCount: number;
-    pageCount: number;
-    pdfPath?: string;
-    state: AppStateSnapshot;
-    error?: string;
-  }>;
+  ) => Promise<RenderedPdfResult>;
+  exportRenderedPdfBatch: (
+    jobs: PdfRenderJobDTO[],
+    openFirstPath?: string | null
+  ) => Promise<BatchPdfResult>;
+
   exportClassZip: (
     levelSlug: string,
     gradeSlug: string
@@ -219,9 +314,7 @@ export interface SpinsDesktopAPI {
     includeReportsCopy: boolean
   ) => Promise<{ ok: boolean; entry?: ArchiveEntryDTO; state: AppStateSnapshot; error?: string }>;
   inspectArchive: (dbPath: string) => Promise<ArchiveInspectDTO>;
-  restoreArchive: (
-    folderPath: string
-  ) => Promise<{ ok: boolean; restoredFiles: number; state: AppStateSnapshot; error?: string }>;
+  restoreArchive: (folderPath: string) => Promise<{ ok: boolean; restoredFiles: number; state: AppStateSnapshot; error?: string }>;
   deleteArchive: (folderPath: string) => Promise<AppStateSnapshot>;
   openPath: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
   readReportHtml: (filePath: string, hideToolbar?: boolean) => Promise<string>;

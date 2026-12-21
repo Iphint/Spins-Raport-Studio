@@ -21,6 +21,10 @@ on:
 permissions:
   contents: read
 
+env:
+  CI: true
+  CARGO_INCREMENTAL: 0
+
 jobs:
   build-windows:
     name: Build Windows Installer (.exe & .msi)
@@ -47,11 +51,11 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Typecheck frontend
-        run: npm run typecheck
+      - name: Typecheck & build frontend
+        run: npm run typecheck && npm run build
 
       - name: Build Windows Tauri installer
-        run: npx tauri build
+        run: npx tauri build --bundles nsis,msi
 
       - name: Upload Windows Installer (.exe & .msi)
         uses: actions/upload-artifact@v4
@@ -63,7 +67,7 @@ jobs:
           if-no-files-found: error
 
   build-macos:
-    name: Build macOS Installer (.dmg)
+    name: Build macOS Installer (.dmg / .app)
     if: github.event_name != 'workflow_dispatch' || inputs.platform == 'both' || inputs.platform == 'macos'
     runs-on: macos-latest
     steps:
@@ -87,11 +91,16 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Typecheck frontend
-        run: npm run typecheck
+      - name: Typecheck & build frontend
+        run: npm run typecheck && npm run build
 
-      - name: Build macOS Tauri installer
-        run: npx tauri build
+      - name: Build macOS Tauri app & DMG
+        shell: bash
+        run: |
+          npx tauri build --bundles app
+          APP_PATH=$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name "*.app" | head -n 1)
+          mkdir -p src-tauri/target/release/bundle/dmg
+          hdiutil create -volname "SpInS Report Studio" -srcfolder "$APP_PATH" -ov -format UDZO "src-tauri/target/release/bundle/dmg/SpInS-Report-Studio-macOS.dmg"
 
       - name: Upload macOS Installer (.dmg)
         uses: actions/upload-artifact@v4

@@ -5,7 +5,12 @@ import type {
   AppStateSnapshot,
   ArchiveEntryDTO,
   ArchiveInspectDTO,
+  BatchPdfResult,
+  ClassReportDataDTO,
   ExportProgressEvent,
+  HtmlWriteEntry,
+  PdfRenderJobDTO,
+  RenderedPdfResult,
   SpinsDesktopAPI,
 } from '../shared/types';
 
@@ -76,38 +81,42 @@ export function createTauriApi(): TauriDesktopBridge {
     resetData: (mode: 'output_only' | 'full') =>
       invoke<AppStateSnapshot>('reset_data', { mode }),
 
-    exportClassPdf: (gradeCode: string, mode: 'class' | 'both', openAfter = false) =>
-      invoke<{ ok: boolean; pdfCount: number; pdfPath?: string; state: AppStateSnapshot; error?: string }>(
-        'export_class_pdf',
-        { gradeCode, mode, openAfter }
-      ),
+    getClassReportData: (gradeCode: string) =>
+      invoke<ClassReportDataDTO>('get_class_report_data', { gradeCode }),
 
-    exportAllClassPdfs: () =>
-      invoke<{ ok: boolean; pdfCount: number; state: AppStateSnapshot; error?: string }>(
-        'export_all_class_pdfs'
-      ),
+    getAllReportData: (levelFilter?: string | null) =>
+      invoke<ClassReportDataDTO[]>('get_all_report_data', {
+        levelFilter: levelFilter ?? null,
+      }),
 
-    exportTargetPdf: (gradeCode: string, studentNo: number | null, openAfter = true) =>
-      invoke<{ ok: boolean; pdfPath?: string; state?: AppStateSnapshot; error?: string }>(
-        'export_target_pdf',
-        { gradeCode, studentNo, openAfter }
-      ),
+    resolveOrderedPdfPath: (levelFilter?: string | null) =>
+      invoke<{ pdfPath: string; htmlPath: string }>('resolve_ordered_pdf_path', {
+        levelFilter: levelFilter ?? null,
+      }),
 
-    printReport: (gradeCode: string, studentNo: number | null) =>
-      invoke<{ ok: boolean; pdfPath?: string; state?: AppStateSnapshot; error?: string }>(
-        'print_report',
-        { gradeCode, studentNo }
-      ),
+    writeRenderedHtmlFiles: (files: HtmlWriteEntry[]) =>
+      invoke<number>('write_rendered_html_files', { files }),
 
-    printAllClasses: (levelFilter?: string | null) =>
-      invoke<{
-        ok: boolean;
-        classCount: number;
-        pageCount: number;
-        pdfPath?: string;
-        state: AppStateSnapshot;
-        error?: string;
-      }>('print_all_classes', { levelFilter: levelFilter ?? null }),
+    exportRenderedPdf: (
+      html: string,
+      pdfPath: string,
+      htmlPath: string | null,
+      label: string,
+      openAfter = true
+    ) =>
+      invoke<RenderedPdfResult>('export_rendered_pdf', {
+        html,
+        pdfPath,
+        htmlPath,
+        label,
+        openAfter,
+      }),
+
+    exportRenderedPdfBatch: (jobs: PdfRenderJobDTO[], openFirstPath?: string | null) =>
+      invoke<BatchPdfResult>('export_rendered_pdf_batch', {
+        jobs,
+        openFirstPath: openFirstPath ?? null,
+      }),
 
     exportClassZip: (levelSlug: string, gradeSlug: string) =>
       invoke<{ ok: boolean; zipPath?: string; error?: string }>('export_class_zip', {

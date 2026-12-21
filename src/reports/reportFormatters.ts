@@ -1,0 +1,66 @@
+/**
+ * Pure formatting helpers for SpInS A5 3-Paper Report Cards (Empty-Data Guard compliant).
+ * Mirrors Rust backend domain rules so JSX Preview, HTML, Print, and PDF stay 100% consistent.
+ */
+
+import type { StudentRecordDTO } from '../shared/types';
+
+const GRADE_ONLY_SUBJECTS = new Set([
+  'mandarin',
+  'hindi',
+  'hindi / mandarin',
+  'bahasa indonesia',
+  'theology',
+  'ppkn',
+  'social studies & citizenship (ppkn)',
+  'physical education (pe)',
+  'physical education',
+  'pe',
+  'community service',
+  'comunity service',
+]);
+
+export function isGradeOnlySubject(name: string): boolean {
+  return GRADE_ONLY_SUBJECTS.has(name.trim().toLowerCase());
+}
+
+export function a5SubjectLabel(name: string): string {
+  const low = name.trim().toLowerCase();
+  if (low === 'ppkn') return 'Social Studies & Citizenship (PPKN)';
+  if (low === 'physical education (pe)' || low === 'pe') return 'Physical Education';
+  return name;
+}
+
+export function formatPeriodParens(raw: string): string {
+  const inner = raw.trim().replace(/^\(+/, '').replace(/\)+$/, '').trim();
+  if (!inner) return '';
+  return `( ${inner} )`;
+}
+
+export function formatMark(mark: number | null | undefined): string {
+  if (mark === null || mark === undefined || !Number.isFinite(mark)) return '';
+  if (Math.abs(mark - Math.round(mark)) < 1e-9) {
+    return String(Math.round(mark));
+  }
+  return mark.toFixed(1);
+}
+
+export function formatAttendanceSentence(
+  student: StudentRecordDTO,
+  totalSchoolDays: number | null | undefined
+): string {
+  if (!student.attendance) return '';
+  const low = student.attendance.toLowerCase();
+  if (low.includes('out of') || low.includes('days') || student.attendance.includes('%')) {
+    return student.attendance;
+  }
+  if (student.attendanceDays !== null && student.attendanceDays !== undefined) {
+    const d = student.attendanceDays;
+    const unit = d === 1 ? 'day' : 'days';
+    if (totalSchoolDays && totalSchoolDays > 0) {
+      return `${d} ${unit} present out of ${totalSchoolDays} school days`;
+    }
+    return `${d} ${unit} present`;
+  }
+  return student.attendance;
+}
