@@ -1,0 +1,630 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { TauriDesktopBridge } from '../api/tauriBridge';
+import type { ConfirmOptions } from '../components/ConfirmModal';
+import {
+  CodeHtmlIcon,
+  EyeIcon,
+  FilePdfIcon,
+  MoreDotsIcon,
+  PrinterIcon,
+} from '../components/Icons';
+import type { AppStateSnapshot, StudentSummaryDTO } from '../shared/types';
+
+interface ClassViewProps {
+  api: TauriDesktopBridge;
+  state: AppStateSnapshot;
+  selectedGrade: string | null;
+  searchQuery: string;
+  onStateChange: (next: AppStateSnapshot) => void;
+  onToast: (msg: string) => void;
+  onConfirm: (opts: ConfirmOptions) => Promise<boolean>;
+  onAddFolder: () => Promise<void>;
+  onOpenPreview: (students: StudentSummaryDTO[], index: number, gradeCode: string) => void;
+}
+
+interface DropdownAnchor {
+  student: StudentSummaryDTO;
+  top: number;
+  left: number;
+}
+
+export function ClassView({
+  api,
+  state,
+  selectedGrade,
+  searchQuery,
+  onStateChange,
+  onToast,
+  onConfirm,
+  onAddFolder,
+  onOpenPreview,
+}: ClassViewProps) {
+  const cls = state.classes.find((c) => c.gradeCode === selectedGrade) ?? state.classes[0];
+
+  // Controlled report metadata (synced from state only when external values change while not typing)
+  const [reportPeriod, setReportPeriod] = useState(state.reportMeta.reportPeriod);
+  const [issueDate, setIssueDate] = useState(state.reportMeta.issueDate);
+  const [totalSchoolDays, setTotalSchoolDays] = useState(state.reportMeta.totalSchoolDays);
+  const [savingMeta, setSavingMeta] = useState(false);
+  const metaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const metaFocusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!metaFocusedRef.current) {
+      setReportPeriod(state.reportMeta.reportPeriod);
+      setIssueDate(state.reportMeta.issueDate);
+      setTotalSchoolDays(state.reportMeta.totalSchoolDays);
+    }
+  }, [
+    state.reportMeta.reportPeriod,
+    state.reportMeta.issueDate,
+    state.reportMeta.totalSchoolDays,
+  ]);
+
+  // Controlled per-class promotion text
+  const promoEntry = cls ? state.reportMeta.gradePromotions[cls.gradeCode] : undefined;
+  const promoOn = Boolean(promoEntry?.enabled);
+  const resolvedPromoText = promoEntry?.text || cls?.defaultPromotionText || '';
+  const [promoText, setPromoText] = useState(resolvedPromoText);
+
+  useEffect(() => {
+    setPromoText(resolvedPromoText);
+  }, [cls?.gradeCode, resolvedPromoText]);
+
+  // Action busy states
+  const [printingClass, setPrintingClass] = useState(false);
+  const [openingClassPdf, setOpeningClassPdf] = useState(false);
+  const [exportingClassPdf, setExportingClassPdf] = useState(false);
+  const [printingStuNo, setPrintingStuNo] = useState<number | null>(null);
+
+  // Floating "More" dropdown state (rendered via Portal so it never clips on bottom rows)
+  const [dropdown, setDropdown] = useState<DropdownAnchor | null>(null);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!dropdown) return;
+    const close = () => setDropdown(null);
+    const onMouseDown = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        close();
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    const sc = scrollRef.current;
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKey);
+    sc?.addEventListener('scroll', close, { passive: true });
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKey);
+      sc?.removeEventListener('scroll', close);
+    };
+  }, [dropdown]);
+
+  if (!cls) {
+    return (
+      <>
+        <div className="main-head">
+          <div className="main-head-info">
+            <h1>No Classes Synced Yet</h1>
+            <div className="sub">
+              Output directory: <code>{state.outputDir}</code>
+            </div>
+          </div>
+        </div>
+        <div className="content-scroll">
+          <div className="empty-box">
+            <h2>Add Consolidation Folders to Generate A5 Reports</h2>
+            <p>
+              Select Primary, Lower, or Higher Consolidation folders (or drag-and-drop them into the
+              window). Files are copied into <code>Consolidation/</code> inside your output
+              directory and watched automatically.
+            </p>
+            <button className="btn primary" onClick={() => void onAddFolder()}>
+              Add Consolidation Folder
+            </button>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  const q = searchQuery.trim().toLowerCase();
+  const students =
+    q && !cls.gradeDisplay.toLowerCase().includes(q)
+      ? cls.students.filter((s) => s.name.toLowerCase().includes(q))
+      : cls.students;
+
+  const autoDaysPh = state.inferredSchoolDays ? `Auto: ${state.inferredSchoolDays}` : 'e.g. 98';
+
+  const saveMeta = async (pVal: string, dVal: string, sVal: string, silent = false) => {
+    if (metaTimerRef.current) {
+      clearTimeout(metaTimerRef.current);
+      metaTimerRef.current = null;
+    }
+    if (!silent) setSavingMeta(true);
+    try {
+      const next = await api.saveReportMeta(pVal.trim(), dVal.trim(), sVal.trim());
+      onStateChange(next);
+      const pTxt = pVal.trim()
+        ? `( ${pVal.trim().replace(/^\(|\)$/g, '').trim()} )`
+        : 'blank';
+      const dTxt = dVal.trim() || 'blank';
+      const sdTxt =
+        sVal.trim() || (next.inferredSchoolDays ? `auto ${next.inferredSchoolDays}` : 'auto');
+      onToast(`Updated all classes — Period: ${pTxt} · Date: ${dTxt} · School Days: ${sdTxt}`);
+    } finally {
+      if (!silent) setSavingMeta(false);
+    }
+  };
+
+  const scheduleMetaAutoSave = (pVal: string, dVal: string, sVal: string) => {
+    if (metaTimerRef.current) clearTimeout(metaTimerRef.current);
+    metaTimerRef.current = setTimeout(() => void saveMeta(pVal, dVal, sVal, true), 600);
+  };
+
+  const savePromo = async (nextEnabled: boolean) => {
+    const trimmed = promoText.trim();
+    const next = await api.saveGradePromotion(cls.gradeCode, nextEnabled, trimmed);
+    onStateChange(next);
+    onToast(
+      nextEnabled
+        ? `Next Class ON for ${cls.gradeDisplay}: ${trimmed || cls.defaultPromotionText}`
+        : `Next Class OFF for ${cls.gradeDisplay} (Half Yearly mode)`
+    );
+  };
+
+  const openMoreDropdown = (e: React.MouseEvent<HTMLButtonElement>, student: StudentSummaryDTO) => {
+    e.stopPropagation();
+    if (dropdown?.student.no === student.no) {
+      setDropdown(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const menuW = 160;
+    const menuH = 82;
+    const left = Math.max(8, Math.min(rect.right - menuW, window.innerWidth - menuW - 8));
+    const openUpward = rect.bottom + menuH + 8 > window.innerHeight;
+    const top = openUpward ? Math.max(8, rect.top - menuH - 4) : rect.bottom + 4;
+    setDropdown({ student, top, left });
+  };
+
+  return (
+    <>
+      <div className="main-head">
+        <div className="main-head-info">
+          <h1>{cls.gradeDisplay}</h1>
+          <div className="sub">
+            {cls.level} &middot; {cls.students.length} students &middot;{' '}
+            <strong>A5 &middot; 3 Papers</strong> &middot; <code>{cls.folderPath}</code>
+          </div>
+        </div>
+        <div className="head-actions">
+          <button
+            className="btn primary"
+            disabled={printingClass}
+            title="Generate 1 ordered A5 PDF containing all students in this class (#01..#N) and open ready to print"
+            onClick={async () => {
+              setPrintingClass(true);
+              onToast(
+                `Generating fresh A5 3-Paper PDF for ${cls.gradeDisplay} (${cls.students.length * 3} pages)...`
+              );
+              try {
+                const res = await api.printReport(cls.gradeCode, null);
+                if (res.state) onStateChange(res.state);
+                onToast(
+                  res.ok && !res.error
+                    ? `Opened ${cls.gradeDisplay} A5 PDF (${cls.students.length * 3} pages) — press Cmd+P / Ctrl+P to print.`
+                    : `Print error: ${res.error ?? 'Unknown error'}`
+                );
+              } catch (err) {
+                onToast(`Print failed: ${String(err)}`);
+              } finally {
+                setPrintingClass(false);
+              }
+            }}
+          >
+            {printingClass ? 'Preparing Print...' : 'Print All (Class)'}
+          </button>
+
+          <button
+            className="btn"
+            disabled={exportingClassPdf}
+            onClick={async () => {
+              setExportingClassPdf(true);
+              onToast(
+                `Exporting A5 3-Paper PDFs (class bundle + ${cls.students.length} students) for ${cls.gradeDisplay}...`
+              );
+              try {
+                const res = await api.exportClassPdf(cls.gradeCode, 'both', false);
+                onStateChange(res.state);
+                onToast(
+                  res.ok
+                    ? `Exported ${res.pdfCount} A5 PDF files for ${cls.gradeDisplay} into PDF_A5/.`
+                    : `PDF export failed: ${res.error}`
+                );
+              } catch (err) {
+                onToast(`PDF export failed: ${String(err)}`);
+              } finally {
+                setExportingClassPdf(false);
+              }
+            }}
+          >
+            {exportingClassPdf ? 'Exporting PDFs...' : 'Export All PDFs'}
+          </button>
+
+          <button
+            className="btn"
+            disabled={openingClassPdf}
+            title="Open or generate class A5 PDF bundle"
+            onClick={async () => {
+              setOpeningClassPdf(true);
+              try {
+                const res = await api.exportTargetPdf(cls.gradeCode, null, true);
+                if (res.state) onStateChange(res.state);
+                onToast(
+                  res.ok && !res.error
+                    ? `Opened class A5 PDF: ${res.pdfPath}`
+                    : `PDF error: ${res.error ?? 'Unknown error'}`
+                );
+              } catch (err) {
+                onToast(`PDF error: ${String(err)}`);
+              } finally {
+                setOpeningClassPdf(false);
+              }
+            }}
+          >
+            {openingClassPdf ? 'Opening PDF...' : cls.bundlePdfExists ? 'Open Class PDF' : 'Class PDF'}
+          </button>
+
+          <button
+            className="btn"
+            onClick={async () => {
+              try {
+                const res = await api.exportClassZip(cls.levelSlug, cls.gradeSlug);
+                if (res.ok && res.zipPath) onToast(`Saved A5 ZIP archive to ${res.zipPath}`);
+                else if (res.error) onToast(`ZIP export error: ${res.error}`);
+              } catch (err) {
+                onToast(`ZIP export error: ${String(err)}`);
+              }
+            }}
+          >
+            ZIP
+          </button>
+
+          <button
+            className="btn"
+            title="Open managed Excel file inside Consolidation/ to edit scores"
+            onClick={async () => {
+              const res = await api.openPath(cls.sourceFilePath);
+              if (res.ok) {
+                onToast(
+                  `Opened ${cls.fileName} from Consolidation/. Save (Cmd+S / Ctrl+S) to auto-update reports.`
+                );
+              } else {
+                onToast(`Could not open Excel: ${res.error}`);
+              }
+            }}
+          >
+            Edit Excel
+          </button>
+
+          <button
+            className="btn"
+            onClick={async () => {
+              const res = await api.openPath(cls.folderPath);
+              if (!res.ok && res.error) onToast(`Could not open folder: ${res.error}`);
+            }}
+          >
+            Folder
+          </button>
+
+          <button
+            className="btn danger-ghost"
+            title="Delete this class's workspace copy and generated reports"
+            onClick={async () => {
+              const ok = await onConfirm({
+                title: `Delete ${cls.gradeDisplay}`,
+                message: `Are you sure you want to delete ${cls.gradeDisplay} (${cls.fileName})?`,
+                detail:
+                  'This removes the managed Excel copy from Consolidation/ and deletes its generated A5 HTML/PDF reports. Your original external backup outside the workspace is untouched.',
+                confirmLabel: 'Yes, Delete Class',
+                cancelLabel: 'No, Cancel',
+                danger: true,
+              });
+              if (!ok) return;
+              const res = await api.deleteClass(cls.gradeCode, true);
+              onStateChange(res.state);
+              onToast(
+                res.ok
+                  ? `Deleted ${cls.gradeDisplay} from workspace Consolidation/.`
+                  : `Delete failed: ${res.error}`
+              );
+            }}
+          >
+            Delete
+          </button>
+        </div>
+      </div>
+
+      <div ref={scrollRef} className="content-scroll">
+        {/* All Classes Report Metadata */}
+        <div className="sig-bar meta-bar">
+          <span className="sig-bar-tag">All Classes</span>
+          <div className="sig-field">
+            <label htmlFor="reportPeriodInput">Report Period (below Title)</label>
+            <input
+              id="reportPeriodInput"
+              type="text"
+              value={reportPeriod}
+              placeholder="e.g. December 2026"
+              onFocus={() => {
+                metaFocusedRef.current = true;
+              }}
+              onBlur={() => {
+                metaFocusedRef.current = false;
+              }}
+              onChange={(e) => {
+                const v = e.target.value;
+                setReportPeriod(v);
+                scheduleMetaAutoSave(v, issueDate, totalSchoolDays);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void saveMeta(reportPeriod, issueDate, totalSchoolDays);
+              }}
+            />
+          </div>
+          <div className="sig-field">
+            <label htmlFor="issueDateInput">Principal Issue Date</label>
+            <input
+              id="issueDateInput"
+              type="text"
+              value={issueDate}
+              placeholder="e.g. 20 June 2026"
+              onFocus={() => {
+                metaFocusedRef.current = true;
+              }}
+              onBlur={() => {
+                metaFocusedRef.current = false;
+              }}
+              onChange={(e) => {
+                const v = e.target.value;
+                setIssueDate(v);
+                scheduleMetaAutoSave(reportPeriod, v, totalSchoolDays);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void saveMeta(reportPeriod, issueDate, totalSchoolDays);
+              }}
+            />
+          </div>
+          <div className="sig-field narrow">
+            <label htmlFor="schoolDaysInput">School Days</label>
+            <input
+              id="schoolDaysInput"
+              type="text"
+              inputMode="numeric"
+              value={totalSchoolDays}
+              placeholder={autoDaysPh}
+              onFocus={() => {
+                metaFocusedRef.current = true;
+              }}
+              onBlur={() => {
+                metaFocusedRef.current = false;
+              }}
+              onChange={(e) => {
+                const v = e.target.value;
+                setTotalSchoolDays(v);
+                scheduleMetaAutoSave(reportPeriod, issueDate, v);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void saveMeta(reportPeriod, issueDate, totalSchoolDays);
+              }}
+            />
+          </div>
+          <button
+            className="btn primary"
+            disabled={savingMeta}
+            onClick={() => void saveMeta(reportPeriod, issueDate, totalSchoolDays)}
+          >
+            {savingMeta ? 'Saving...' : 'Save'}
+          </button>
+        </div>
+
+        {/* Per-Class Next Class Promotion */}
+        <div className="sig-bar">
+          <span className="sig-bar-tag">Next Class</span>
+          <button
+            className={`btn ${promoOn ? 'promo-on' : ''}`}
+            onClick={() => void savePromo(!promoOn)}
+          >
+            {promoOn ? 'Next Class: ON' : 'Next Class: OFF'}
+          </button>
+          <div className="sig-field">
+            <label htmlFor="promoTextInput">
+              Promotion Text ({cls.gradeDisplay} — OFF for Half Yearly)
+            </label>
+            <input
+              id="promoTextInput"
+              type="text"
+              value={promoText}
+              placeholder={cls.defaultPromotionText || 'PROMOTION GRANTED TO GRADE ...'}
+              style={promoOn ? undefined : { opacity: 0.55 }}
+              onChange={(e) => setPromoText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void savePromo(promoOn);
+              }}
+            />
+          </div>
+          <button className="btn" onClick={() => void savePromo(promoOn)}>
+            Update
+          </button>
+          <button
+            className="btn"
+            title="Enable auto Next Class promotion for all classes"
+            onClick={async () => {
+              onToast('Enabling auto Next Class promotion for all classes...');
+              const next = await api.saveAllPromotions(true);
+              onStateChange(next);
+              onToast('Next Class promotion ON for all classes (auto Grade N -> N+1).');
+            }}
+          >
+            All ON
+          </button>
+          <button
+            className="btn ghost"
+            title="Disable promotion for all classes (Half Yearly)"
+            onClick={async () => {
+              onToast('Disabling Next Class promotion for all classes...');
+              const next = await api.saveAllPromotions(false);
+              onStateChange(next);
+              onToast('Next Class promotion OFF for all classes (Half Yearly mode).');
+            }}
+          >
+            All OFF
+          </button>
+        </div>
+
+        {/* Student Roster Table */}
+        <div className="panel-card">
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th className="num">#</th>
+                  <th>Student</th>
+                  <th className="center">Subjects</th>
+                  <th className="num">Average</th>
+                  <th className="center">Grade</th>
+                  <th className="num">Attendance</th>
+                  <th className="num">A5 Report</th>
+                </tr>
+              </thead>
+              <tbody>
+                {students.map((s, idx) => (
+                  <tr key={s.no}>
+                    <td className="num muted" style={{ width: 42 }}>
+                      {s.no}
+                    </td>
+                    <td>
+                      <strong>{s.name}</strong>
+                    </td>
+                    <td className="center">
+                      <span className={`st-text ${s.assessed === 0 ? 'empty' : ''}`}>
+                        {s.assessed === 0 ? 'Empty' : `${s.assessed}/${s.totalSubjects}`}
+                      </span>
+                    </td>
+                    <td className="num">{s.avg}</td>
+                    <td className="center">
+                      <strong>{s.grade}</strong>
+                    </td>
+                    <td className="num">{s.attendance}</td>
+                    <td className="num" style={{ whiteSpace: 'nowrap' }}>
+                      <div className="icon-actions">
+                        <button
+                          className="icon-btn"
+                          title="Preview A5 Report"
+                          aria-label="Preview"
+                          onClick={() => onOpenPreview(students, idx, cls.gradeCode)}
+                        >
+                          <EyeIcon />
+                        </button>
+                        <button
+                          className="icon-btn"
+                          disabled={printingStuNo === s.no}
+                          title="Print A5 Report"
+                          aria-label="Print"
+                          onClick={async () => {
+                            setPrintingStuNo(s.no);
+                            onToast(`Preparing A5 3-Paper PDF for ${s.name}...`);
+                            try {
+                              const res = await api.printReport(cls.gradeCode, s.no);
+                              if (res.state) onStateChange(res.state);
+                              onToast(
+                                res.ok && !res.error
+                                  ? `Opened A5 PDF for ${s.name} — press Cmd+P / Ctrl+P to print.`
+                                  : `Print error: ${res.error ?? 'Unknown error'}`
+                              );
+                            } catch (err) {
+                              onToast(`Print failed: ${String(err)}`);
+                            } finally {
+                              setPrintingStuNo(null);
+                            }
+                          }}
+                        >
+                          <PrinterIcon className="" />
+                        </button>
+                        <button
+                          className={`icon-btn ${dropdown?.student.no === s.no ? 'open' : ''}`}
+                          title="More (PDF / HTML)"
+                          aria-label="More options"
+                          onClick={(e) => openMoreDropdown(e, s)}
+                        >
+                          <MoreDotsIcon />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Floating More Dropdown (PDF & HTML) */}
+      {dropdown &&
+        createPortal(
+          <div
+            ref={dropdownRef}
+            className="row-dropdown"
+            style={{ top: dropdown.top, left: dropdown.left }}
+          >
+            <button
+              className="row-drop-item"
+              onClick={async () => {
+                const target = dropdown.student;
+                setDropdown(null);
+                onToast(`Generating & opening A5 3-Paper PDF for ${target.name}...`);
+                try {
+                  const res = await api.exportTargetPdf(cls.gradeCode, target.no, true);
+                  if (res.state) onStateChange(res.state);
+                  onToast(
+                    res.ok && !res.error
+                      ? `Saved & opened A5 PDF: ${res.pdfPath}`
+                      : `PDF error: ${res.error ?? 'Unknown error'}`
+                  );
+                } catch (err) {
+                  onToast(`PDF failed: ${String(err)}`);
+                }
+              }}
+            >
+              <span className="row-drop-left">
+                <FilePdfIcon />
+                <span>{dropdown.student.pdfExists ? 'Open PDF' : 'Export PDF'}</span>
+              </span>
+              {dropdown.student.pdfExists && <span className="pdf-dot" title="PDF ready" />}
+            </button>
+            <button
+              className="row-drop-item"
+              onClick={async () => {
+                const target = dropdown.student;
+                setDropdown(null);
+                const res = await api.openPath(target.htmlPath);
+                if (!res.ok && res.error) onToast(`Could not open HTML: ${res.error}`);
+              }}
+            >
+              <span className="row-drop-left">
+                <CodeHtmlIcon />
+                <span>Open HTML</span>
+              </span>
+            </button>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}

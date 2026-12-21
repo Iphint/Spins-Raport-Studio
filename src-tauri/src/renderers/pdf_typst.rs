@@ -181,13 +181,12 @@ fn build_a5_student_typst(student: &StudentRecord, opts: &ResolvedReportOptions)
         (String::new(), String::new(), String::new())
     };
 
-    let compact_p1 = student.subjects.len() >= 12;
-    let p1_logo_h = if compact_p1 { "18.5mm" } else { "21.5mm" };
-    let p1_table_sz = if compact_p1 { "8pt" } else { "9.1pt" };
-    let p1_cell_inset = if compact_p1 {
-        "(x: 4.5pt, y: 2.7pt)"
+    let (p1_logo_h, p1_table_sz, p1_cell_inset) = if student.subjects.len() >= 12 {
+        ("17mm", "7.8pt", "(x: 4.5pt, y: 2.3pt)")
+    } else if student.subjects.len() >= 10 {
+        ("18.5mm", "8.5pt", "(x: 5pt, y: 3pt)")
     } else {
-        "(x: 5.5pt, y: 4.1pt)"
+        ("20.5mm", "9pt", "(x: 5.5pt, y: 3.8pt)")
     };
 
     let att_sentence = format_attendance_sentence(student, opts.total_school_days);
@@ -267,10 +266,7 @@ fn build_a5_student_typst(student: &StudentRecord, opts: &ResolvedReportOptions)
 ]"##
         )
     } else {
-        format!(
-            r##"#align(center)[#text(size: 9.8pt, weight: "bold", style: "italic", fill: navy)[Co-Curricular & Development Record]]
-{period_block}"##
-        )
+        String::new()
     };
 
     let mut intra_rows = String::new();
@@ -345,13 +341,13 @@ fn build_a5_student_typst(student: &StudentRecord, opts: &ResolvedReportOptions)
   [#text(weight: "bold", fill: blk)[Percentage]], [], [#text(weight: "bold", fill: navy)[{pct}]],
 )
 ]
-#v(6pt)
-#rect(width: 100%, stroke: 0.9pt + blk, inset: (x: 8pt, y: 5.5pt))[
+#v(5pt)
+#rect(width: 100%, stroke: 0.9pt + blk, inset: (x: 8pt, y: 5pt))[
   #align(center)[
     #text(size: 8.6pt, weight: "bold", style: "italic", fill: blk)[{att_line}]{promo_block}
   ]
 ]
-#place(bottom + right, dx: -5mm, dy: -8mm)[
+#place(bottom + right, dx: -5mm, dy: -1.5mm)[
   #box(width: 28mm)[
     #line(length: 100%, stroke: 0.9pt + blk)
     #v(2.5pt)
@@ -406,7 +402,7 @@ fn build_a5_student_typst(student: &StudentRecord, opts: &ResolvedReportOptions)
     [#text(size: 8.8pt, weight: "bold", fill: blk)[{neat_txt}]],
   )
 ]
-#place(bottom + right, dx: -3mm, dy: -8mm)[
+#place(bottom + right, dx: -3mm, dy: -2mm)[
   #box(width: 35mm)[
     #line(length: 100%, stroke: 0.9pt + blk)
     #v(2.5pt)
@@ -465,7 +461,7 @@ pub fn render_students_a5_pdf_bytes(
         return Err("Cannot generate A5 PDF for empty student list".into());
     }
 
-    let preamble = r##"#set page(width: 148mm, height: 210mm, margin: (top: 7.5mm, left: 9mm, right: 9mm, bottom: 10mm))
+    let preamble = r##"#set page(width: 148mm, height: 210mm, margin: (top: 6.5mm, left: 9mm, right: 9mm, bottom: 7.5mm))
 #set text(font: ("Arial", "Helvetica Neue", "Helvetica", "Liberation Sans"), fill: rgb("#111827"))
 #let corsiva = ("Monotype Corsiva", "Apple Chancery", "Arial")
 #let navy = rgb("#1d3b8b")
@@ -508,7 +504,7 @@ pub fn export_multi_class_a5_pdf_to_file(
         return Err("No students available to generate ordered Print-All A5 PDF".into());
     }
 
-    let preamble = r##"#set page(width: 148mm, height: 210mm, margin: (top: 7.5mm, left: 9mm, right: 9mm, bottom: 10mm))
+    let preamble = r##"#set page(width: 148mm, height: 210mm, margin: (top: 6.5mm, left: 9mm, right: 9mm, bottom: 7.5mm))
 #set text(font: ("Arial", "Helvetica Neue", "Helvetica", "Liberation Sans"), fill: rgb("#111827"))
 #let corsiva = ("Monotype Corsiva", "Apple Chancery", "Arial")
 #let navy = rgb("#1d3b8b")

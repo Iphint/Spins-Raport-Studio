@@ -10,7 +10,7 @@ src-tauri/gen/schemas/
 # Local SQLite databases & generated workspace test outputs
 *.sqlite
 *.sqlite-wal
-*.sqlite-shm
+*.sqlite-shm 
 *.db
 
 # OS & Editor files

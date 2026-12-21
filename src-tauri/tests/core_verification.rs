@@ -112,9 +112,13 @@ fn verify_full_rust_a5_only_core_and_typst_pdf() {
     assert!(g7_after.promotion_enabled);
     assert_eq!(g7_after.promotion_text, "PROMOTION GRANTED TO GRADE 8");
     let g7_html_after = fs::read_to_string(&g7_after.bundle_html_path).unwrap();
-    assert!(g7_html_after.contains("(June 2026)"));
+    assert!(g7_html_after.contains("( June 2026 )"));
     assert!(g7_html_after.contains("20 June 2026"));
     assert!(g7_html_after.contains("PROMOTION GRANTED TO GRADE 8"));
+    assert!(
+        !g7_html_after.contains("Co-Curricular &amp; Development Record"),
+        "Paper 2 must NOT render Co-Curricular & Development Record fallback"
+    );
     println!("[PASS] Report Period, Issue Date & Grade 7P auto Next Class verified");
 
     // 6. All ON / All OFF promotions

@@ -35,15 +35,15 @@ pub fn a5_subject_label(name: &str) -> String {
 }
 
 pub fn format_period_parens(raw: &str) -> String {
-    let s = raw.trim();
-    if s.is_empty() {
+    let inner = raw
+        .trim()
+        .trim_start_matches('(')
+        .trim_end_matches(')')
+        .trim();
+    if inner.is_empty() {
         return String::new();
     }
-    if s.starts_with('(') && s.ends_with(')') {
-        s.to_string()
-    } else {
-        format!("({s})")
-    }
+    format!("( {inner} )")
 }
 
 pub fn build_a5_report_css() -> String {
@@ -101,10 +101,10 @@ html, body {
 .a5-page {
   position: relative;
   width: 148mm;
-  height: 205mm;
+  height: 208mm;
   margin: 16px auto;
   background: #ffffff;
-  padding: 7.5mm 9mm 26mm;
+  padding: 6.5mm 9mm 22mm;
   box-shadow: 0 2px 12px rgba(17, 24, 39, 0.10);
   overflow: hidden;
   page-break-inside: avoid;
@@ -275,12 +275,13 @@ table.a5-table td.grade-blk { text-align: center; font-weight: 700; color: #1118
 
 .a5-sig-wrap {
   position: absolute;
-  bottom: 16mm;
+  bottom: 8.5mm;
   right: 14mm;
   width: 28mm;
   text-align: center;
 }
 .a5-sig-wrap.homeroom {
+  bottom: 9mm;
   right: 12mm;
   width: 35mm;
 }
@@ -307,9 +308,9 @@ table.a5-table td.grade-blk { text-align: center; font-weight: 700; color: #1118
   .a5-page {
     width: 148mm;
     max-width: 100%;
-    height: 205mm;
+    height: 208mm;
     margin: 0 auto;
-    padding: 7.5mm 9mm 26mm;
+    padding: 6.5mm 9mm 22mm;
     box-shadow: none;
     page-break-after: always;
     break-after: page;
@@ -381,7 +382,7 @@ pub fn render_student_a5_pages(student: &StudentRecord, opts: &ResolvedReportOpt
         (String::new(), String::new(), String::new())
     };
 
-    let compact_p1 = student.subjects.len() >= 12;
+    let compact_p1 = student.subjects.len() >= 10;
     let compact_cls = if compact_p1 { " compact" } else { "" };
     let p1_emblem = format!(
         r#"<div class="a5-emblem{compact_cls}"><img src="{emblem_uri}" alt="SpInS"></div>"#
@@ -507,9 +508,7 @@ pub fn render_student_a5_pages(student: &StudentRecord, opts: &ResolvedReportOpt
             rows.join("\n")
         )
     } else {
-        format!(
-            r#"<div class="a5-subtitle">Co-Curricular &amp; Development Record</div>{period_html}"#
-        )
+        String::new()
     };
 
     let mut intra_rows: Vec<String> = Vec::with_capacity(max_intra);

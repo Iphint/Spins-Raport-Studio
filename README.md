@@ -17,14 +17,14 @@ rust-migration/
 ├── package.json
 ├── vite.config.ts
 ├── assets/                          # MonotypeCorsiva.ttf & logo SpInS/Cambridge
-├── src/                             # Frontend UI modular (Vite + TypeScript)
+├── src/                             # Frontend UI modular (React 19 + TypeScript TSX + Vite)
+│   ├── main.tsx & App.tsx           # Root React app, state, Tauri event listeners & modals
 │   ├── shared/types.ts              # Kontrak DTO & API
 │   ├── api/tauriBridge.ts           # Bridge invoke() / listen() / native drag-drop Tauri v2
-│   ├── state.ts                     # Reactive UI store
-│   ├── styles.css
-│   ├── utils/dom.ts
-│   ├── views/                       # chrome, classView, foldersView, auditView, modals
-│   └── app.ts
+│   ├── utils/format.ts              # Formatter waktu, ukuran file & auto next academic year
+│   ├── components/                  # Icons, SetupScreen, Topbar, Sidebar, ConfirmModal, ResetModal, PreviewModal, ArchiveInspectModal
+│   ├── views/                       # ClassView, FoldersView, ArchiveView, AuditView (.tsx)
+│   └── styles.css
 └── src-tauri/                       # Backend Native Rust (Tauri v2)
     ├── Cargo.toml
     ├── tauri.conf.json
