@@ -56,7 +56,25 @@ function StyleNumberControl({
   bold,
   onToggleBold,
 }: NumberControlProps) {
-  const formatted = `${signed && value > 0 ? '+' : ''}${value}${unit}`;
+  const [editing, setEditing] = useState(false);
+  const [rawText, setRawText] = useState(String(value));
+
+  useEffect(() => {
+    if (!editing) {
+      setRawText(`${signed && value > 0 ? '+' : ''}${value}`);
+    }
+  }, [value, editing, signed]);
+
+  const commitText = () => {
+    setEditing(false);
+    const parsed = Number.parseFloat(rawText.replace(/[^\d.+-]/g, ''));
+    if (Number.isFinite(parsed)) {
+      onChange(clampRound(parsed, min, max, step));
+    } else {
+      setRawText(`${signed && value > 0 ? '+' : ''}${value}`);
+    }
+  };
+
   return (
     <div className="style-row">
       <div className="style-row-head">
@@ -71,7 +89,31 @@ function StyleNumberControl({
             >
               &minus;
             </button>
-            <span className="step-val">{formatted}</span>
+            <span className="step-val-wrap">
+              <input
+                type="text"
+                inputMode="decimal"
+                className="step-input"
+                value={rawText}
+                onFocus={(e) => {
+                  setEditing(true);
+                  e.target.select();
+                }}
+                onChange={(e) => setRawText(e.target.value)}
+                onBlur={commitText}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.currentTarget.blur();
+                  } else if (e.key === 'Escape') {
+                    setEditing(false);
+                    setRawText(`${signed && value > 0 ? '+' : ''}${value}`);
+                    e.currentTarget.blur();
+                  }
+                }}
+                aria-label={label}
+              />
+              <span className="step-unit">{unit}</span>
+            </span>
             <button
               type="button"
               className="step-btn"
@@ -99,7 +141,7 @@ function StyleNumberControl({
         min={min}
         max={max}
         step={step}
-        value={value}
+        value={Math.min(max, Math.max(min, value))}
         onChange={(e) => onChange(clampRound(Number(e.target.value), min, max, step))}
       />
     </div>
@@ -458,16 +500,16 @@ export function ReportStyleView({
             <StyleNumberControl
               label="SpInS Logo Size"
               value={draft.logoSizePx}
-              min={54}
-              max={98}
+              min={20}
+              max={300}
               step={2}
               onChange={(v) => updateDraft({ logoSizePx: v })}
             />
             <StyleNumberControl
               label="Achievement Record"
               value={draft.headingSizePx}
-              min={14}
-              max={22}
+              min={6}
+              max={100}
               step={0.5}
               onChange={(v) => updateDraft({ headingSizePx: v })}
               bold={draft.headingBold}
@@ -476,8 +518,8 @@ export function ReportStyleView({
             <StyleNumberControl
               label="Academic Year"
               value={draft.yearSizePx}
-              min={12}
-              max={19}
+              min={6}
+              max={100}
               step={0.5}
               onChange={(v) => updateDraft({ yearSizePx: v })}
               bold={draft.yearBold}
@@ -490,8 +532,8 @@ export function ReportStyleView({
             <StyleNumberControl
               label="Name & Grade"
               value={draft.studentRowSizePx}
-              min={13}
-              max={21}
+              min={6}
+              max={100}
               step={0.5}
               onChange={(v) => updateDraft({ studentRowSizePx: v })}
               bold={draft.studentRowBold}
@@ -504,8 +546,8 @@ export function ReportStyleView({
             <StyleNumberControl
               label="Report Card Title"
               value={draft.reportTitleSizePx}
-              min={11}
-              max={18}
+              min={6}
+              max={100}
               step={0.5}
               onChange={(v) => updateDraft({ reportTitleSizePx: v })}
               bold={draft.reportTitleBold}
@@ -514,8 +556,8 @@ export function ReportStyleView({
             <StyleNumberControl
               label="Period ( Month Year )"
               value={draft.periodSizePx}
-              min={12}
-              max={20}
+              min={6}
+              max={100}
               step={0.5}
               onChange={(v) => updateDraft({ periodSizePx: v })}
               bold={draft.periodBold}
@@ -525,15 +567,15 @@ export function ReportStyleView({
               label="Gap Title ↔ Period"
               value={draft.titleToPeriodGapPx}
               min={0}
-              max={14}
+              max={60}
               step={0.5}
               onChange={(v) => updateDraft({ titleToPeriodGapPx: v })}
             />
             <StyleNumberControl
               label="Gap Period ↔ Table"
               value={draft.periodToTableGapPx}
-              min={1}
-              max={16}
+              min={0}
+              max={60}
               step={0.5}
               onChange={(v) => updateDraft({ periodToTableGapPx: v })}
             />
@@ -544,18 +586,18 @@ export function ReportStyleView({
             <StyleNumberControl
               label="Table Font Scale"
               value={draft.tableFontDeltaPx}
-              min={-2}
-              max={2.5}
-              step={0.2}
+              min={-6}
+              max={88}
+              step={0.5}
               signed
               onChange={(v) => updateDraft({ tableFontDeltaPx: v })}
             />
             <StyleNumberControl
               label="Row Padding (Top/Bottom)"
               value={draft.tablePadYDeltaPx}
-              min={-2.5}
-              max={3}
-              step={0.2}
+              min={-4}
+              max={40}
+              step={0.5}
               signed
               onChange={(v) => updateDraft({ tablePadYDeltaPx: v })}
             />
@@ -586,9 +628,9 @@ export function ReportStyleView({
             <StyleNumberControl
               label="Box Text Size"
               value={draft.boxFontSizePx}
-              min={9.5}
-              max={14.5}
-              step={0.2}
+              min={6}
+              max={100}
+              step={0.5}
               onChange={(v) => updateDraft({ boxFontSizePx: v })}
               bold={draft.boxBold}
               onToggleBold={() => updateDraft({ boxBold: !draft.boxBold })}
@@ -600,9 +642,9 @@ export function ReportStyleView({
             <StyleNumberControl
               label="Comment Font Size"
               value={draft.commentsSizePx}
-              min={10}
-              max={17}
-              step={0.2}
+              min={6}
+              max={100}
+              step={0.5}
               onChange={(v) => updateDraft({ commentsSizePx: v })}
               bold={draft.commentsBold}
               onToggleBold={() => updateDraft({ commentsBold: !draft.commentsBold })}
@@ -610,8 +652,8 @@ export function ReportStyleView({
             <StyleNumberControl
               label="Line Height"
               value={draft.commentsLineHeight}
-              min={1.2}
-              max={2.2}
+              min={1.0}
+              max={3.5}
               step={0.05}
               unit="x"
               onChange={(v) => updateDraft({ commentsLineHeight: v })}
@@ -623,8 +665,8 @@ export function ReportStyleView({
             <StyleNumberControl
               label="Role Label (Principal)"
               value={draft.sigRoleSizePx}
-              min={9.5}
-              max={15}
+              min={6}
+              max={100}
               step={0.5}
               onChange={(v) => updateDraft({ sigRoleSizePx: v })}
               bold={draft.sigRoleBold}
@@ -633,8 +675,8 @@ export function ReportStyleView({
             <StyleNumberControl
               label="Issue Date (Corsiva)"
               value={draft.sigDateSizePx}
-              min={9}
-              max={15}
+              min={6}
+              max={100}
               step={0.5}
               onChange={(v) => updateDraft({ sigDateSizePx: v })}
               bold={draft.sigDateBold}
