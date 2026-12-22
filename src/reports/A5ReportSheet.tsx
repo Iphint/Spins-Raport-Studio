@@ -39,9 +39,15 @@ export function A5StudentPapers({
   const issueDate = options.issueDate.trim();
   const promotionText = options.promotionEnabled ? options.promotionText.trim() : '';
 
-  // Separate Major (numeric marks /100) vs Grade-Only subjects (Empty-Data Guard compliant)
-  const majorSubjects = student.subjects.filter((s) => !isGradeOnlySubject(s.name));
-  const gradeOnlySubjects = student.subjects.filter((s) => isGradeOnlySubject(s.name));
+  // Separate Major (numeric marks /100) vs Grade-Only subjects.
+  // Omit any subject lesson that has no score/grade entered for this student.
+  const majorSubjects = student.subjects.filter(
+    (s) => !isGradeOnlySubject(s.name) && s.markDisplay.trim() !== ''
+  );
+  const gradeOnlySubjects = student.subjects.filter(
+    (s) => isGradeOnlySubject(s.name) && s.grade.trim() !== ''
+  );
+  const visibleSubjectsCount = majorSubjects.length + gradeOnlySubjects.length;
 
   const validMajorMarks = majorSubjects
     .map((s) => s.markValue)
@@ -56,18 +62,19 @@ export function A5StudentPapers({
       : '';
 
   const p1TableCls =
-    student.subjects.length >= 13
+    visibleSubjectsCount >= 13
       ? 'a5-table dense'
-      : student.subjects.length >= 10
+      : visibleSubjectsCount >= 10
         ? 'a5-table compact'
         : 'a5-table';
 
   const attSentence = formatAttendanceSentence(student, options.totalSchoolDays);
   const attLine = attSentence ? `Attendance: ${attSentence}` : 'Attendance:';
 
-  // Paper 2 intra-curricular table rows (minimum 5 rows)
+  // Paper 2 SpInS & intra-curricular rows (omit SpInS subjects without grade; minimum 5 intra rows)
+  const visibleSpinsPrograms = student.spinsPrograms.filter((p) => p.grade.trim() !== '');
   const maxIntra = Math.max(student.extracurriculars.length, student.activities.length, 5);
-  const denseP2 = student.spinsPrograms.length > 0 && maxIntra >= 6;
+  const denseP2 = visibleSpinsPrograms.length > 0 && maxIntra >= 6;
   const p2TableCls = denseP2 ? 'a5-table compact' : 'a5-table';
 
   const puncTxt = student.punctuality ? `Punctuality: ${student.punctuality}` : 'Punctuality:';
@@ -168,7 +175,7 @@ export function A5StudentPapers({
 
           <div className="a5-report-title p2-title">{reportTitle}</div>
 
-          {student.spinsPrograms.length > 0 && (
+          {visibleSpinsPrograms.length > 0 && (
             <>
               <div className="a5-subtitle">SpInS Integrated Subject (SpInS)</div>
               {periodDisp && <div className="a5-period p2-period">{periodDisp}</div>}
@@ -184,7 +191,7 @@ export function A5StudentPapers({
                   </tr>
                 </thead>
                 <tbody>
-                  {student.spinsPrograms.map((p, idx) => (
+                  {visibleSpinsPrograms.map((p, idx) => (
                     <tr key={`sp-${idx}`}>
                       <td className="subj-cell">{p.name}</td>
                       <td className="grade-blk" style={{ width: '22%' }}>
