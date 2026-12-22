@@ -24,9 +24,9 @@ use crate::services::archive_service::{
     restore_consolidation_from_archive, save_term_archive,
 };
 use crate::services::workspace_files::{
-    canonical_bucket_name, clear_workspace_output, copy_folder_xlsx, is_inside_dir,
-    list_open_excel_locks, list_xlsx_in_dir, natural_grade_sort, remove_class_output_files,
-    sha256_file,
+    canonical_bucket_name, clean_canonical_path, clear_workspace_output, copy_folder_xlsx,
+    is_inside_dir, list_open_excel_locks, list_xlsx_in_dir, natural_grade_sort,
+    remove_class_output_files, sha256_file,
 };
 use crate::services::zip_service::create_class_zip_archive;
 use chrono::Utc;
@@ -103,14 +103,12 @@ impl SyncManager {
         let prev_out = self.get_output_dir();
         fs::create_dir_all(dir_path)
             .map_err(|e| format!("Failed creating output dir '{}': {e}", dir_path.display()))?;
-        let raw_abs = fs::canonicalize(dir_path).unwrap_or_else(|_| dir_path.to_path_buf());
-        let abs_str = raw_abs.to_string_lossy();
-        let abs = PathBuf::from(abs_str.strip_prefix(r"\\?\").unwrap_or(&abs_str));
+        let abs = clean_canonical_path(dir_path);
         fs::create_dir_all(abs.join("Consolidation"))
             .map_err(|e| format!("Failed creating Consolidation dir: {e}"))?;
 
         if let Some(prev) = prev_out {
-            let prev_abs = fs::canonicalize(&prev).unwrap_or(prev);
+            let prev_abs = clean_canonical_path(&prev);
             if prev_abs != abs {
                 let prev_cons_root = prev_abs.join("Consolidation");
                 for sf in self.db.list_source_folders() {
@@ -222,7 +220,7 @@ impl SyncManager {
             if raw.is_empty() || !p.exists() {
                 continue;
             }
-            let abs = fs::canonicalize(&p).unwrap_or(p);
+            let abs = clean_canonical_path(&p);
 
             if abs.is_dir() {
                 let direct_xlsx = list_xlsx_in_dir(&abs);
@@ -298,8 +296,7 @@ impl SyncManager {
                     fs::create_dir_all(&dest_dir)
                         .map_err(|e| format!("Failed creating bucket dir: {e}"))?;
                     let dest_file = dest_dir.join(&fname);
-                    let dest_canon =
-                        fs::canonicalize(&dest_file).unwrap_or_else(|_| dest_file.clone());
+                    let dest_canon = clean_canonical_path(&dest_file);
                     if abs != dest_canon {
                         fs::copy(&abs, &dest_file)
                             .map_err(|e| format!("Failed copying Excel file: {e}"))?;

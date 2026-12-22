@@ -361,10 +361,9 @@ impl SpinsDatabase {
     }
 
     pub fn update_source_folder_path(&self, id: i64, new_path: &Path) {
-        let abs = fs::canonicalize(new_path)
-            .unwrap_or_else(|_| PathBuf::from(new_path))
-            .to_string_lossy()
-            .to_string();
+        let raw_abs = fs::canonicalize(new_path).unwrap_or_else(|_| PathBuf::from(new_path));
+        let abs_cow = raw_abs.to_string_lossy();
+        let abs = abs_cow.strip_prefix(r"\\?\").unwrap_or(&abs_cow).to_string();
         let _ = self.conn.execute(
             "UPDATE source_folders SET folder_path = ?1 WHERE id = ?2",
             params![abs, id],

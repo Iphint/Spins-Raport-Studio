@@ -11,11 +11,12 @@ use crate::models::{
     ArchiveEntryDTO, ArchiveInspectClassDTO, ArchiveInspectDTO, ArchiveInspectStudentDTO,
     ClassWorkbookData, ResolvedReportOptions,
 };
+use crate::services::workspace_files::{clean_canonical_path, is_inside_dir};
 use chrono::Utc;
 use rusqlite::{params, Connection};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub fn normalize_term(term: &str) -> (&'static str, &'static str) {
     match term.trim().to_lowercase().as_str() {
@@ -549,12 +550,10 @@ pub fn restore_consolidation_from_archive(
     archive_folder: &Path,
 ) -> Result<usize, String> {
     let archives_root = output_dir.join("Archives");
-    let canon_root = fs::canonicalize(&archives_root).unwrap_or(archives_root);
-    let canon_arch =
-        fs::canonicalize(archive_folder).unwrap_or_else(|_| PathBuf::from(archive_folder));
-    if !canon_arch.starts_with(&canon_root) {
+    if !is_inside_dir(archive_folder, &archives_root) {
         return Err("Archive folder must live inside workspace Archives/.".into());
     }
+    let canon_arch = clean_canonical_path(archive_folder);
     let src_cons = canon_arch.join("Consolidation");
     if !src_cons.is_dir() {
         return Err("This archive does not contain a Consolidation/ Excel snapshot.".into());
@@ -568,9 +567,9 @@ pub fn restore_consolidation_from_archive(
 
 pub fn delete_archive(output_dir: &Path, folder_path: &Path) -> Result<(), String> {
     let archives_root = output_dir.join("Archives");
-    let canon_root = fs::canonicalize(&archives_root).unwrap_or(archives_root);
-    let canon_target = fs::canonicalize(folder_path).unwrap_or_else(|_| folder_path.to_path_buf());
-    if !canon_target.starts_with(&canon_root) || canon_target == canon_root {
+    let canon_root = clean_canonical_path(&archives_root);
+    let canon_target = clean_canonical_path(folder_path);
+    if !is_inside_dir(folder_path, &archives_root) || canon_target == canon_root {
         return Err("Refusing to delete path outside workspace Archives/ folder.".into());
     }
     if canon_target.exists() {
