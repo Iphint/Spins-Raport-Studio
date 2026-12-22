@@ -180,6 +180,77 @@ pub struct ReportMetaConfig {
     pub grade_promotions: BTreeMap<String, GradePromotionConfig>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ReportStyleConfig {
+    pub logo_size_px: f64,
+    pub heading_size_px: f64,
+    pub heading_bold: bool,
+    pub year_size_px: f64,
+    pub year_bold: bool,
+    pub student_row_size_px: f64,
+    pub student_row_bold: bool,
+    pub report_title_size_px: f64,
+    pub report_title_bold: bool,
+    pub period_size_px: f64,
+    pub period_bold: bool,
+    pub title_to_period_gap_px: f64,
+    pub period_to_table_gap_px: f64,
+    pub table_font_delta_px: f64,
+    pub table_pad_y_delta_px: f64,
+    pub subject_bold: bool,
+    pub marks_bold: bool,
+    pub box_font_size_px: f64,
+    pub box_bold: bool,
+    pub comments_size_px: f64,
+    pub comments_line_height: f64,
+    pub comments_bold: bool,
+    pub sig_role_size_px: f64,
+    pub sig_role_bold: bool,
+    pub sig_date_size_px: f64,
+    pub sig_date_bold: bool,
+}
+
+impl Default for ReportStyleConfig {
+    fn default() -> Self {
+        Self {
+            logo_size_px: 78.0,
+            heading_size_px: 17.5,
+            heading_bold: true,
+            year_size_px: 15.0,
+            year_bold: true,
+            student_row_size_px: 16.5,
+            student_row_bold: false,
+            report_title_size_px: 14.0,
+            report_title_bold: true,
+            period_size_px: 15.5,
+            period_bold: true,
+            title_to_period_gap_px: 5.0,
+            period_to_table_gap_px: 7.0,
+            table_font_delta_px: 0.0,
+            table_pad_y_delta_px: 0.0,
+            subject_bold: true,
+            marks_bold: true,
+            box_font_size_px: 11.4,
+            box_bold: true,
+            comments_size_px: 12.8,
+            comments_line_height: 1.65,
+            comments_bold: false,
+            sig_role_size_px: 12.0,
+            sig_role_bold: true,
+            sig_date_size_px: 11.0,
+            sig_date_bold: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ReportStyleStore {
+    pub global: ReportStyleConfig,
+    pub class_overrides: BTreeMap<String, ReportStyleConfig>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedReportOptions {
@@ -188,6 +259,8 @@ pub struct ResolvedReportOptions {
     pub total_school_days: Option<i64>,
     pub promotion_enabled: bool,
     pub promotion_text: String,
+    #[serde(default)]
+    pub style: ReportStyleConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -350,6 +423,7 @@ pub struct AppStateSnapshot {
     pub detected_academic_year: String,
     pub academic_years: Vec<String>,
     pub report_meta: ReportMetaConfig,
+    pub report_style: ReportStyleStore,
     pub source_folders: Vec<SourceFolderRecord>,
     pub classes: Vec<ClassSummaryDTO>,
     pub sync_runs: Vec<SyncRunRecord>,

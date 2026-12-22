@@ -59,12 +59,47 @@ export interface StudentRecordDTO {
   overallGrade: string;
 }
 
+export interface ReportStyleConfig {
+  logoSizePx: number;
+  headingSizePx: number;
+  headingBold: boolean;
+  yearSizePx: number;
+  yearBold: boolean;
+  studentRowSizePx: number;
+  studentRowBold: boolean;
+  reportTitleSizePx: number;
+  reportTitleBold: boolean;
+  periodSizePx: number;
+  periodBold: boolean;
+  titleToPeriodGapPx: number;
+  periodToTableGapPx: number;
+  tableFontDeltaPx: number;
+  tablePadYDeltaPx: number;
+  subjectBold: boolean;
+  marksBold: boolean;
+  boxFontSizePx: number;
+  boxBold: boolean;
+  commentsSizePx: number;
+  commentsLineHeight: number;
+  commentsBold: boolean;
+  sigRoleSizePx: number;
+  sigRoleBold: boolean;
+  sigDateSizePx: number;
+  sigDateBold: boolean;
+}
+
+export interface ReportStyleStore {
+  global: ReportStyleConfig;
+  classOverrides: Record<string, ReportStyleConfig>;
+}
+
 export interface ResolvedReportOptionsDTO {
   reportPeriod: string;
   issueDate: string;
   totalSchoolDays: number | null;
   promotionEnabled: boolean;
   promotionText: string;
+  style?: ReportStyleConfig;
 }
 
 export interface ClassReportDataDTO {
@@ -228,6 +263,7 @@ export interface AppStateSnapshot {
   detectedAcademicYear: string;
   academicYears: string[];
   reportMeta: ReportMetaConfig;
+  reportStyle: ReportStyleStore;
   sourceFolders: SourceFolderRecord[];
   classes: ClassSummaryDTO[];
   syncRuns: SyncRunRecord[];
@@ -282,6 +318,9 @@ export interface SpinsDesktopAPI {
   saveReportMeta: (reportPeriod: string, issueDate: string, totalSchoolDays: string) => Promise<AppStateSnapshot>;
   saveGradePromotion: (gradeCode: string, enabled: boolean, text?: string) => Promise<AppStateSnapshot>;
   saveAllPromotions: (enabled: boolean) => Promise<AppStateSnapshot>;
+  saveGlobalReportStyle: (style: ReportStyleConfig, clearOverrides?: boolean) => Promise<AppStateSnapshot>;
+  saveClassReportStyle: (gradeCode: string, style: ReportStyleConfig | null) => Promise<AppStateSnapshot>;
+  resetReportStyle: (gradeCode?: string | null) => Promise<AppStateSnapshot>;
   deleteClass: (gradeCode: string, deleteSourceFile: boolean) => Promise<{ ok: boolean; state: AppStateSnapshot; error?: string }>;
   resetData: (mode: 'output_only' | 'full') => Promise<AppStateSnapshot>;
 

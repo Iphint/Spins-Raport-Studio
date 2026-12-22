@@ -147,3 +147,22 @@ export function CodeHtmlIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+export function SlidersIcon({ className = 'ic' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
+      <circle cx="5.5" cy="4" r="1.4" fill="currentColor" />
+      <circle cx="10.5" cy="8" r="1.4" fill="currentColor" />
+      <circle cx="6.5" cy="12" r="1.4" fill="currentColor" />
+    </svg>
+  );
+}

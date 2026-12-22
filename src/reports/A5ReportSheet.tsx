@@ -9,7 +9,7 @@
  *   - Saved A5 PDF files (exact pixel-identical render)
  */
 
-import type { ResolvedReportOptionsDTO, StudentRecordDTO } from '../shared/types';
+import type { ReportStyleConfig, ResolvedReportOptionsDTO, StudentRecordDTO } from '../shared/types';
 import {
   a5SubjectLabel,
   formatAttendanceSentence,
@@ -17,14 +17,22 @@ import {
   formatPeriodParens,
   isGradeOnlySubject,
 } from './reportFormatters';
+import { reportStyleToCssVars } from './reportStyleCss';
 
 export interface A5StudentPapersProps {
   student: StudentRecordDTO;
   options: ResolvedReportOptionsDTO;
   logoSealUri: string;
+  styleOverride?: Partial<ReportStyleConfig> | null;
 }
 
-export function A5StudentPapers({ student, options, logoSealUri }: A5StudentPapersProps) {
+export function A5StudentPapers({
+  student,
+  options,
+  logoSealUri,
+  styleOverride,
+}: A5StudentPapersProps) {
+  const scopeVars = reportStyleToCssVars(styleOverride ?? options.style);
   const academicYear = student.academicYear || 'Academic Year 2026 - 2027';
   const reportTitle = student.reportTitle.trim() || 'HALF YEARLY REPORT CARD';
   const periodDisp = formatPeriodParens(options.reportPeriod);
@@ -67,7 +75,7 @@ export function A5StudentPapers({ student, options, logoSealUri }: A5StudentPape
   const neatTxt = student.neatness ? `Neatness: ${student.neatness}` : 'Neatness:';
 
   return (
-    <>
+    <div className="a5-student-scope" style={scopeVars}>
       {/* ==================== PAPER 1: Achievement Record ==================== */}
       <div className="a5-page">
         <div className="a5-top">
@@ -273,6 +281,6 @@ export function A5StudentPapers({ student, options, logoSealUri }: A5StudentPape
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 }

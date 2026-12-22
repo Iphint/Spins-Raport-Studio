@@ -2,8 +2,9 @@
 
 use crate::formatters::default_promotion_text;
 use crate::models::{
-    AuditIssue, ClassSummaryDTO, GradePromotionConfig, ReportMetaConfig, ResolvedReportOptions,
-    SchoolLevel, SourceFolderRecord, StoredFileRecord, SyncRunRecord,
+    AuditIssue, ClassSummaryDTO, GradePromotionConfig, ReportMetaConfig, ReportStyleConfig,
+    ReportStyleStore, ResolvedReportOptions, SchoolLevel, SourceFolderRecord, StoredFileRecord,
+    SyncRunRecord,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -233,6 +234,57 @@ impl SpinsDatabase {
         self.set_setting("issue_date", "");
         self.set_setting("total_school_days", "");
         self.set_setting("grade_promotions", "{}");
+        self.set_setting("report_style_store", "");
+    }
+
+    // --- Report Typography & Print Style (Massive Global + Per-Class Overrides) ---
+    pub fn get_report_style_store(&self) -> ReportStyleStore {
+        self.get_setting("report_style_store")
+            .and_then(|raw| serde_json::from_str::<ReportStyleStore>(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_report_style_store(&self, store: &ReportStyleStore) {
+        if let Ok(json) = serde_json::to_string(store) {
+            self.set_setting("report_style_store", &json);
+        }
+    }
+
+    pub fn set_global_report_style(&self, style: ReportStyleConfig, clear_overrides: bool) {
+        let mut store = self.get_report_style_store();
+        store.global = style;
+        if clear_overrides {
+            store.class_overrides.clear();
+        }
+        self.save_report_style_store(&store);
+    }
+
+    pub fn set_class_report_style(&self, grade_code: &str, style: Option<ReportStyleConfig>) {
+        let mut store = self.get_report_style_store();
+        let gc = grade_code.trim().to_string();
+        if gc.is_empty() {
+            return;
+        }
+        match style {
+            Some(s) => {
+                store.class_overrides.insert(gc, s);
+            }
+            None => {
+                store.class_overrides.remove(&gc);
+            }
+        }
+        self.save_report_style_store(&store);
+    }
+
+    pub fn reset_report_style(&self, grade_code: Option<&str>) {
+        match grade_code {
+            Some(gc) if !gc.trim().is_empty() => {
+                self.set_class_report_style(gc, None);
+            }
+            _ => {
+                self.save_report_style_store(&ReportStyleStore::default());
+            }
+        }
     }
 
     pub fn resolve_report_options(
@@ -241,6 +293,12 @@ impl SpinsDatabase {
         default_total_school_days: Option<i64>,
     ) -> ResolvedReportOptions {
         let meta = self.get_report_meta();
+        let style_store = self.get_report_style_store();
+        let resolved_style = style_store
+            .class_overrides
+            .get(grade_code)
+            .cloned()
+            .unwrap_or(style_store.global);
         let mut total_days = default_total_school_days;
         if let Ok(n) = meta.total_school_days.parse::<i64>() {
             if n > 0 {
@@ -265,6 +323,7 @@ impl SpinsDatabase {
             total_school_days: total_days,
             promotion_enabled: promo_enabled,
             promotion_text: promo_text,
+            style: resolved_style,
         }
     }
 

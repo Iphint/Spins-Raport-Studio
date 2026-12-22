@@ -2,7 +2,9 @@
 //! against the real 26 SpInS Excel workbooks (472 students) + headless Chromium PDF export.
 
 use spins_report_studio_lib::core::database::SpinsDatabase;
-use spins_report_studio_lib::models::{HtmlWriteEntry, PdfRenderJobDTO, SchoolLevel};
+use spins_report_studio_lib::models::{
+    HtmlWriteEntry, PdfRenderJobDTO, ReportStyleConfig, SchoolLevel,
+};
 use spins_report_studio_lib::renderers::pdf_browser::find_chromium_browser;
 use spins_report_studio_lib::services::sync_manager::SyncManager;
 use std::path::{Path, PathBuf};
@@ -89,6 +91,28 @@ fn verify_full_rust_jsx_a5_core_and_headless_pdf() {
         .get_all_report_data(Some(SchoolLevel::Lower))
         .expect("get_all_report_data Lower");
     assert_eq!(lower_data.len(), 6, "Lower has 6 classes");
+
+    // 4b. Verify Report Style (Massive Global + Per-Class Custom Override)
+    let mut global_style = ReportStyleConfig::default();
+    global_style.logo_size_px = 84.0;
+    global_style.student_row_bold = true;
+    mgr.save_global_report_style(global_style, false);
+
+    let mut custom_7p = ReportStyleConfig::default();
+    custom_7p.logo_size_px = 70.0;
+    custom_7p.subject_bold = false;
+    mgr.save_class_report_style("7P", Some(custom_7p));
+
+    let g7_styled = mgr.get_class_report_data("7P").unwrap();
+    let g8_styled = mgr.get_class_report_data("8P").unwrap();
+    assert_eq!(g7_styled.options.style.logo_size_px, 70.0, "7P must use custom override");
+    assert!(!g7_styled.options.style.subject_bold);
+    assert_eq!(g8_styled.options.style.logo_size_px, 84.0, "8P must inherit massive global");
+    assert!(g8_styled.options.style.student_row_bold);
+    mgr.reset_report_style(None);
+    let g7_reset = mgr.get_class_report_data("7P").unwrap();
+    assert_eq!(g7_reset.options.style.logo_size_px, 78.0, "Reset restores official default");
+    println!("[PASS] Report Style Massive (Global) + Per-Class Custom Override & Reset verified!");
 
     // 5. Write JSX-rendered HTML files + verify ZIP & Headless Chromium A5 PDF
     let sample_html = r#"<!DOCTYPE html><html><head><style>@page{size:148mm 210mm;margin:0;}body{margin:0;}.p{width:148mm;height:210mm;page-break-after:always;}.p:last-child{page-break-after:auto;}</style></head><body><div class="p">Paper 1</div><div class="p">Paper 2</div><div class="p">Paper 3</div></body></html>"#;

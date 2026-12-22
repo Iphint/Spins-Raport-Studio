@@ -12,8 +12,8 @@ use crate::formatters::{
 use crate::models::{
     AppAssetsDTO, AppStateSnapshot, ArchiveEntryDTO, ArchiveInspectDTO, AuditIssue, AuditTotals,
     ClassReportDataDTO, ClassSummaryDTO, ClassWorkbookData, ExportProgressEvent, HtmlWriteEntry,
-    PdfRenderJobDTO, ResolvedReportOptions, SchoolLevel, Severity, StoredFileRecord,
-    StudentSummaryDTO, SyncRunRecord,
+    PdfRenderJobDTO, ReportStyleConfig, ResolvedReportOptions, SchoolLevel, Severity,
+    StoredFileRecord, StudentSummaryDTO, SyncRunRecord,
 };
 use crate::renderers::assets::{
     corsiva_font_face_css, logo_cambridge_dark_data_uri, logo_seal_data_uri,
@@ -928,6 +928,32 @@ impl SyncManager {
         self.get_state_snapshot()
     }
 
+    pub fn save_global_report_style(
+        &mut self,
+        style: ReportStyleConfig,
+        clear_overrides: bool,
+    ) -> AppStateSnapshot {
+        self.db.set_global_report_style(style, clear_overrides);
+        self.emit_state();
+        self.get_state_snapshot()
+    }
+
+    pub fn save_class_report_style(
+        &mut self,
+        grade_code: &str,
+        style: Option<ReportStyleConfig>,
+    ) -> AppStateSnapshot {
+        self.db.set_class_report_style(grade_code, style);
+        self.emit_state();
+        self.get_state_snapshot()
+    }
+
+    pub fn reset_report_style(&mut self, grade_code: Option<&str>) -> AppStateSnapshot {
+        self.db.reset_report_style(grade_code);
+        self.emit_state();
+        self.get_state_snapshot()
+    }
+
     pub fn delete_class(
         &mut self,
         grade_code: &str,
@@ -1120,6 +1146,7 @@ impl SyncManager {
         let records = self.db.list_file_records();
         let sync_runs = self.db.list_sync_runs(20);
         let report_meta = self.db.get_report_meta();
+        let report_style = self.db.get_report_style_store();
         let inferred_school_days = self.compute_inferred_school_days();
         let detected_academic_year = self.detect_academic_year();
         let archives = match self.get_output_dir() {
@@ -1196,6 +1223,7 @@ impl SyncManager {
             detected_academic_year,
             academic_years,
             report_meta,
+            report_style,
             source_folders,
             classes,
             sync_runs,

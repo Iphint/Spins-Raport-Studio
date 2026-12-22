@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import type { AppStateSnapshot } from '../shared/types';
 import { fmtTime } from '../utils/format';
-import { ArchiveIcon, AuditIcon, ClassesIcon, FolderIcon, SearchIcon } from './Icons';
+import { ArchiveIcon, AuditIcon, ClassesIcon, FolderIcon, SearchIcon, SlidersIcon } from './Icons';
 
-export type ActiveView = 'class' | 'folders' | 'archive' | 'audit';
+export type ActiveView = 'class' | 'style' | 'folders' | 'archive' | 'audit';
 
 interface SidebarProps {
   state: AppStateSnapshot;
@@ -59,6 +59,21 @@ export function Sidebar({
             <span>Classes</span>
           </span>
           <span className="nav-count">{t.totalClasses}</span>
+        </button>
+
+        <button
+          className={`nav-item ${activeView === 'style' ? 'active' : ''}`}
+          onClick={() => onChangeView('style')}
+        >
+          <span className="nav-left">
+            <SlidersIcon />
+            <span>Report Style</span>
+          </span>
+          {Object.keys(state.reportStyle?.classOverrides ?? {}).length > 0 && (
+            <span className="nav-count" title="Custom per-class overrides active">
+              {Object.keys(state.reportStyle.classOverrides).length}
+            </span>
+          )}
         </button>
 
         <button

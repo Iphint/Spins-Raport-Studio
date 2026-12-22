@@ -23,6 +23,7 @@ import { ArchiveView } from './views/ArchiveView';
 import { AuditView } from './views/AuditView';
 import { ClassView } from './views/ClassView';
 import { FoldersView } from './views/FoldersView';
+import { ReportStyleView } from './views/ReportStyleView';
 
 interface PreviewState {
   open: boolean;
@@ -342,6 +343,17 @@ export function App() {
               onOpenPreview={(students, idx, gradeCode) =>
                 void handleOpenPreview(students, idx, gradeCode)
               }
+            />
+          )}
+
+          {activeView === 'style' && (
+            <ReportStyleView
+              api={api}
+              state={state}
+              selectedGrade={selectedGrade}
+              onStateChange={applyState}
+              onToast={showToast}
+              onConfirm={confirmAction}
             />
           )}
 

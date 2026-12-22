@@ -11,6 +11,7 @@ import type {
   HtmlWriteEntry,
   PdfRenderJobDTO,
   RenderedPdfResult,
+  ReportStyleConfig,
   SpinsDesktopAPI,
 } from '../shared/types';
 
@@ -71,6 +72,15 @@ export function createTauriApi(): TauriDesktopBridge {
 
     saveAllPromotions: (enabled: boolean) =>
       invoke<AppStateSnapshot>('save_all_promotions', { enabled }),
+
+    saveGlobalReportStyle: (style: ReportStyleConfig, clearOverrides = false) =>
+      invoke<AppStateSnapshot>('save_global_report_style', { style, clearOverrides }),
+
+    saveClassReportStyle: (gradeCode: string, style: ReportStyleConfig | null) =>
+      invoke<AppStateSnapshot>('save_class_report_style', { gradeCode, style }),
+
+    resetReportStyle: (gradeCode?: string | null) =>
+      invoke<AppStateSnapshot>('reset_report_style', { gradeCode: gradeCode ?? null }),
 
     deleteClass: (gradeCode: string, deleteSourceFile: boolean) =>
       invoke<{ ok: boolean; state: AppStateSnapshot; error?: string }>('delete_class', {

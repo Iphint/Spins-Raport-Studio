@@ -1,5 +1,5 @@
 use crate::commands::AppRuntime;
-use crate::models::AppStateSnapshot;
+use crate::models::{AppStateSnapshot, ReportStyleConfig};
 use tauri::State;
 
 #[tauri::command]
@@ -43,6 +43,50 @@ pub async fn save_all_promotions(
     tauri::async_runtime::spawn_blocking(move || {
         let mut mgr = sync.lock().map_err(|e| e.to_string())?;
         Ok(mgr.save_all_promotions(enabled))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn save_global_report_style(
+    style: ReportStyleConfig,
+    clear_overrides: Option<bool>,
+    runtime: State<'_, AppRuntime>,
+) -> Result<AppStateSnapshot, String> {
+    let sync = runtime.sync.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut mgr = sync.lock().map_err(|e| e.to_string())?;
+        Ok(mgr.save_global_report_style(style, clear_overrides.unwrap_or(false)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn save_class_report_style(
+    grade_code: String,
+    style: Option<ReportStyleConfig>,
+    runtime: State<'_, AppRuntime>,
+) -> Result<AppStateSnapshot, String> {
+    let sync = runtime.sync.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut mgr = sync.lock().map_err(|e| e.to_string())?;
+        Ok(mgr.save_class_report_style(&grade_code, style))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn reset_report_style(
+    grade_code: Option<String>,
+    runtime: State<'_, AppRuntime>,
+) -> Result<AppStateSnapshot, String> {
+    let sync = runtime.sync.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut mgr = sync.lock().map_err(|e| e.to_string())?;
+        Ok(mgr.reset_report_style(grade_code.as_deref()))
     })
     .await
     .map_err(|e| e.to_string())?
