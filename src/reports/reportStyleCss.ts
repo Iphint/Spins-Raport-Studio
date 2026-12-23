@@ -11,6 +11,8 @@ export const DEFAULT_REPORT_STYLE: ReportStyleConfig = {
   studentRowBold: false,
   reportTitleSizePx: 14,
   reportTitleBold: true,
+  spinsSubtitleSizePx: 13,
+  spinsSubtitleBold: true,
   periodSizePx: 15.5,
   periodBold: true,
   titleToPeriodGapPx: 5,
@@ -52,6 +54,8 @@ export function reportStyleToCssVars(style?: Partial<ReportStyleConfig> | null):
     '--a5-student-row-stroke': s.studentRowBold ? '0.2px currentColor' : '0px transparent',
     '--a5-report-title-size': `${s.reportTitleSizePx}px`,
     '--a5-report-title-weight': s.reportTitleBold ? '700' : '400',
+    '--a5-spins-subtitle-size': `${s.spinsSubtitleSizePx}px`,
+    '--a5-spins-subtitle-weight': s.spinsSubtitleBold ? '700' : '400',
     '--a5-period-size': `${s.periodSizePx}px`,
     '--a5-period-weight': s.periodBold ? '700' : '400',
     '--a5-period-stroke': s.periodBold ? '0.2px currentColor' : '0px transparent',
@@ -85,6 +89,8 @@ export function stylesEqual(a: ReportStyleConfig, b: ReportStyleConfig): boolean
     a.studentRowBold === b.studentRowBold &&
     a.reportTitleSizePx === b.reportTitleSizePx &&
     a.reportTitleBold === b.reportTitleBold &&
+    a.spinsSubtitleSizePx === b.spinsSubtitleSizePx &&
+    a.spinsSubtitleBold === b.spinsSubtitleBold &&
     a.periodSizePx === b.periodSizePx &&
     a.periodBold === b.periodBold &&
     a.titleToPeriodGapPx === b.titleToPeriodGapPx &&

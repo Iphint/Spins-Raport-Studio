@@ -160,8 +160,8 @@
 .a5-subtitle {
   text-align: center;
   font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
-  font-size: calc(var(--a5-report-title-size, 14px) - 1px);
-  font-weight: var(--a5-report-title-weight, 700);
+  font-size: var(--a5-spins-subtitle-size, 13px);
+  font-weight: var(--a5-spins-subtitle-weight, 700);
   font-style: italic;
   color: #1d3b8b;
   line-height: 1.18;

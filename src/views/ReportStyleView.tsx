@@ -190,9 +190,12 @@ export function ReportStyleView({
   const [draft, setDraft] = useState<ReportStyleConfig>(persistedStyle);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // General (All Classes) Report Title & Period (Half Yearly vs Yearly / Final)
+  // General (All Classes) Report Title, SpInS Subtitle & Period (Half Yearly vs Yearly / Final)
   const [draftReportTitle, setDraftReportTitle] = useState<string>(
     state.reportMeta.reportTitle ?? ''
+  );
+  const [draftSpinsSubtitle, setDraftSpinsSubtitle] = useState<string>(
+    state.reportMeta.spinsSubtitle ?? ''
   );
   const [draftReportPeriod, setDraftReportPeriod] = useState<string>(
     state.reportMeta.reportPeriod ?? ''
@@ -203,35 +206,50 @@ export function ReportStyleView({
   useEffect(() => {
     if (!headingFocusedRef.current) {
       setDraftReportTitle(state.reportMeta.reportTitle ?? '');
+      setDraftSpinsSubtitle(state.reportMeta.spinsSubtitle ?? '');
       setDraftReportPeriod(state.reportMeta.reportPeriod ?? '');
     }
-  }, [state.reportMeta.reportTitle, state.reportMeta.reportPeriod]);
+  }, [
+    state.reportMeta.reportTitle,
+    state.reportMeta.spinsSubtitle,
+    state.reportMeta.reportPeriod,
+  ]);
 
-  const persistReportHeading = async (nextTitle: string, nextPeriod: string) => {
+  const persistReportHeading = async (
+    nextTitle: string,
+    nextSpinsSub: string,
+    nextPeriod: string
+  ) => {
     setSaving(true);
     try {
       const nextState = await api.saveReportMeta(
         nextTitle.trim(),
         nextPeriod.trim(),
         state.reportMeta.issueDate,
-        state.reportMeta.totalSchoolDays
+        state.reportMeta.totalSchoolDays,
+        nextSpinsSub.trim()
       );
       onStateChange(nextState);
     } catch (err) {
-      onToast(`Failed saving report title: ${String(err)}`);
+      onToast(`Failed saving report heading: ${String(err)}`);
     } finally {
       setSaving(false);
     }
   };
 
-  const scheduleHeadingSave = (nextTitle: string, nextPeriod: string, immediate = false) => {
+  const scheduleHeadingSave = (
+    nextTitle: string,
+    nextSpinsSub: string,
+    nextPeriod: string,
+    immediate = false
+  ) => {
     if (headingSaveTimerRef.current) clearTimeout(headingSaveTimerRef.current);
     if (immediate) {
-      void persistReportHeading(nextTitle, nextPeriod);
+      void persistReportHeading(nextTitle, nextSpinsSub, nextPeriod);
       return;
     }
     headingSaveTimerRef.current = setTimeout(() => {
-      void persistReportHeading(nextTitle, nextPeriod);
+      void persistReportHeading(nextTitle, nextSpinsSub, nextPeriod);
     }, 350);
   };
 
@@ -559,7 +577,7 @@ export function ReportStyleView({
                       className={`preset-chip ${active ? 'active' : ''}`}
                       onClick={() => {
                         setDraftReportTitle(preset.val);
-                        scheduleHeadingSave(preset.val, draftReportPeriod, true);
+                        scheduleHeadingSave(preset.val, draftSpinsSubtitle, draftReportPeriod, true);
                       }}
                     >
                       {preset.label}
@@ -583,7 +601,27 @@ export function ReportStyleView({
                   onChange={(e) => {
                     const v = e.target.value;
                     setDraftReportTitle(v);
-                    scheduleHeadingSave(v, draftReportPeriod);
+                    scheduleHeadingSave(v, draftSpinsSubtitle, draftReportPeriod);
+                  }}
+                />
+              </div>
+              <div className="style-row">
+                <span className="style-row-label">SpInS Subtitle (Paper 2)</span>
+                <input
+                  type="text"
+                  className="style-text-input"
+                  value={draftSpinsSubtitle}
+                  placeholder="Default: SpInS Integrated Subject (SpInS)"
+                  onFocus={() => {
+                    headingFocusedRef.current = true;
+                  }}
+                  onBlur={() => {
+                    headingFocusedRef.current = false;
+                  }}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setDraftSpinsSubtitle(v);
+                    scheduleHeadingSave(draftReportTitle, v, draftReportPeriod);
                   }}
                 />
               </div>
@@ -603,7 +641,7 @@ export function ReportStyleView({
                   onChange={(e) => {
                     const v = e.target.value;
                     setDraftReportPeriod(v);
-                    scheduleHeadingSave(draftReportTitle, v);
+                    scheduleHeadingSave(draftReportTitle, draftSpinsSubtitle, v);
                   }}
                 />
               </div>
@@ -667,6 +705,16 @@ export function ReportStyleView({
               onChange={(v) => updateDraft({ reportTitleSizePx: v })}
               bold={draft.reportTitleBold}
               onToggleBold={() => updateDraft({ reportTitleBold: !draft.reportTitleBold })}
+            />
+            <StyleNumberControl
+              label="SpInS Subtitle (Paper 2)"
+              value={draft.spinsSubtitleSizePx}
+              min={6}
+              max={100}
+              step={0.5}
+              onChange={(v) => updateDraft({ spinsSubtitleSizePx: v })}
+              bold={draft.spinsSubtitleBold}
+              onToggleBold={() => updateDraft({ spinsSubtitleBold: !draft.spinsSubtitleBold })}
             />
             <StyleNumberControl
               label="Period ( Month Year )"
@@ -840,6 +888,7 @@ export function ReportStyleView({
                     options={{
                       ...previewData.options,
                       reportTitle: draftReportTitle,
+                      spinsSubtitle: draftSpinsSubtitle,
                       reportPeriod: draftReportPeriod,
                     }}
                     logoSealUri={state.assets.logoSealDataUri}

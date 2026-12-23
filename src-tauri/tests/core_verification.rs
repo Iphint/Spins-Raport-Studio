@@ -66,14 +66,19 @@ fn verify_full_rust_jsx_a5_core_and_headless_pdf() {
     assert!(out_dir.join("Reports_A5").exists(), "Reports_A5/ must exist");
     assert_eq!(snap1.sync_runs[0].status, "OK");
 
-    // 3. Global Report Title, Report Period, Issue Date, Total School Days & Auto Next Class Promotion
+    // 3. Global Report Title, SpInS Subtitle, Report Period, Issue Date, Total School Days & Auto Next Class Promotion
     let snap_meta = mgr.save_report_meta(
         Some("FINAL REPORT CARD"),
+        Some("SpInS Integrate Subject (SpInS)"),
         "June 2026",
         "20 June 2026",
         "98",
     );
     assert_eq!(snap_meta.report_meta.report_title, "FINAL REPORT CARD");
+    assert_eq!(
+        snap_meta.report_meta.spins_subtitle,
+        "SpInS Integrate Subject (SpInS)"
+    );
     assert_eq!(snap_meta.report_meta.report_period, "June 2026");
     let snap_promo = mgr.save_grade_promotion("7P", true, None);
     let g7_after = snap_promo
@@ -89,6 +94,10 @@ fn verify_full_rust_jsx_a5_core_and_headless_pdf() {
         .get_class_report_data("7P")
         .expect("get_class_report_data 7P");
     assert_eq!(g7_data.options.report_title, "FINAL REPORT CARD");
+    assert_eq!(
+        g7_data.options.spins_subtitle,
+        "SpInS Integrate Subject (SpInS)"
+    );
     assert_eq!(g7_data.options.report_period, "June 2026");
     assert_eq!(g7_data.options.issue_date, "20 June 2026");
     assert_eq!(g7_data.options.promotion_text, "PROMOTION GRANTED TO GRADE 8");

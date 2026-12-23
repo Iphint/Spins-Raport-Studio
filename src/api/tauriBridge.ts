@@ -62,10 +62,12 @@ export function createTauriApi(): TauriDesktopBridge {
       reportTitle: string,
       reportPeriod: string,
       issueDate: string,
-      totalSchoolDays: string
+      totalSchoolDays: string,
+      spinsSubtitle?: string
     ) =>
       invoke<AppStateSnapshot>('save_report_meta', {
         reportTitle,
+        spinsSubtitle: spinsSubtitle ?? null,
         reportPeriod,
         issueDate,
         totalSchoolDays,

@@ -5,6 +5,7 @@ use tauri::State;
 #[tauri::command]
 pub async fn save_report_meta(
     report_title: Option<String>,
+    spins_subtitle: Option<String>,
     report_period: String,
     issue_date: String,
     total_school_days: String,
@@ -15,6 +16,7 @@ pub async fn save_report_meta(
         let mut mgr = sync.lock().map_err(|e| e.to_string())?;
         Ok(mgr.save_report_meta(
             report_title.as_deref(),
+            spins_subtitle.as_deref(),
             &report_period,
             &issue_date,
             &total_school_days,

@@ -948,12 +948,18 @@ impl SyncManager {
     pub fn save_report_meta(
         &mut self,
         report_title: Option<&str>,
+        spins_subtitle: Option<&str>,
         report_period: &str,
         issue_date: &str,
         total_school_days: &str,
     ) -> AppStateSnapshot {
-        self.db
-            .set_report_meta(report_title, report_period, issue_date, total_school_days);
+        self.db.set_report_meta(
+            report_title,
+            spins_subtitle,
+            report_period,
+            issue_date,
+            total_school_days,
+        );
         self.rerender_grades(None);
         self.get_state_snapshot()
     }

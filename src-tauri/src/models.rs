@@ -176,6 +176,7 @@ pub struct GradePromotionConfig {
 #[serde(default, rename_all = "camelCase")]
 pub struct ReportMetaConfig {
     pub report_title: String,
+    pub spins_subtitle: String,
     pub report_period: String,
     pub issue_date: String,
     pub total_school_days: String,
@@ -219,6 +220,8 @@ pub struct ReportStyleConfig {
     pub student_row_bold: bool,
     pub report_title_size_px: f64,
     pub report_title_bold: bool,
+    pub spins_subtitle_size_px: f64,
+    pub spins_subtitle_bold: bool,
     pub period_size_px: f64,
     pub period_bold: bool,
     pub title_to_period_gap_px: f64,
@@ -250,6 +253,8 @@ impl Default for ReportStyleConfig {
             student_row_bold: false,
             report_title_size_px: 14.0,
             report_title_bold: true,
+            spins_subtitle_size_px: 13.0,
+            spins_subtitle_bold: true,
             period_size_px: 15.5,
             period_bold: true,
             title_to_period_gap_px: 5.0,
@@ -283,6 +288,8 @@ pub struct ReportStyleStore {
 pub struct ResolvedReportOptions {
     #[serde(default)]
     pub report_title: String,
+    #[serde(default)]
+    pub spins_subtitle: String,
     pub report_period: String,
     pub issue_date: String,
     pub total_school_days: Option<i64>,

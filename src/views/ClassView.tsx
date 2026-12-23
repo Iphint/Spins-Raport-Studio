@@ -51,6 +51,7 @@ export function ClassView({
 
   // Controlled report metadata (synced from state only when external values change while not typing)
   const [reportTitle, setReportTitle] = useState(state.reportMeta.reportTitle ?? '');
+  const [spinsSubtitle, setSpinsSubtitle] = useState(state.reportMeta.spinsSubtitle ?? '');
   const [reportPeriod, setReportPeriod] = useState(state.reportMeta.reportPeriod);
   const [issueDate, setIssueDate] = useState(state.reportMeta.issueDate);
   const [totalSchoolDays, setTotalSchoolDays] = useState(state.reportMeta.totalSchoolDays);
@@ -61,12 +62,14 @@ export function ClassView({
   useEffect(() => {
     if (!metaFocusedRef.current) {
       setReportTitle(state.reportMeta.reportTitle ?? '');
+      setSpinsSubtitle(state.reportMeta.spinsSubtitle ?? '');
       setReportPeriod(state.reportMeta.reportPeriod);
       setIssueDate(state.reportMeta.issueDate);
       setTotalSchoolDays(state.reportMeta.totalSchoolDays);
     }
   }, [
     state.reportMeta.reportTitle,
+    state.reportMeta.spinsSubtitle,
     state.reportMeta.reportPeriod,
     state.reportMeta.issueDate,
     state.reportMeta.totalSchoolDays,
@@ -183,6 +186,7 @@ export function ClassView({
 
   const saveMeta = async (
     tVal: string,
+    subVal: string,
     pVal: string,
     dVal: string,
     sVal: string,
@@ -194,7 +198,13 @@ export function ClassView({
     }
     if (!silent) setSavingMeta(true);
     try {
-      const next = await api.saveReportMeta(tVal.trim(), pVal.trim(), dVal.trim(), sVal.trim());
+      const next = await api.saveReportMeta(
+        tVal.trim(),
+        pVal.trim(),
+        dVal.trim(),
+        sVal.trim(),
+        subVal.trim()
+      );
       onStateChange(next);
       const tTxt = tVal.trim() || 'Auto (Excel)';
       const pTxt = pVal.trim()
@@ -211,9 +221,18 @@ export function ClassView({
     }
   };
 
-  const scheduleMetaAutoSave = (tVal: string, pVal: string, dVal: string, sVal: string) => {
+  const scheduleMetaAutoSave = (
+    tVal: string,
+    subVal: string,
+    pVal: string,
+    dVal: string,
+    sVal: string
+  ) => {
     if (metaTimerRef.current) clearTimeout(metaTimerRef.current);
-    metaTimerRef.current = setTimeout(() => void saveMeta(tVal, pVal, dVal, sVal, true), 600);
+    metaTimerRef.current = setTimeout(
+      () => void saveMeta(tVal, subVal, pVal, dVal, sVal, true),
+      600
+    );
   };
 
   const commitSubjectLabel = async (subj: string, rawVal: string) => {
@@ -458,11 +477,17 @@ export function ClassView({
               onChange={(e) => {
                 const v = e.target.value;
                 setReportTitle(v);
-                scheduleMetaAutoSave(v, reportPeriod, issueDate, totalSchoolDays);
+                scheduleMetaAutoSave(v, spinsSubtitle, reportPeriod, issueDate, totalSchoolDays);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter')
-                  void saveMeta(reportTitle, reportPeriod, issueDate, totalSchoolDays);
+                  void saveMeta(
+                    reportTitle,
+                    spinsSubtitle,
+                    reportPeriod,
+                    issueDate,
+                    totalSchoolDays
+                  );
               }}
             />
             <datalist id="reportTitlePresets">
@@ -472,6 +497,36 @@ export function ClassView({
               <option value="SECOND SEMESTER REPORT CARD" />
               <option value="SECOND SEMESTER EXAMINATION" />
             </datalist>
+          </div>
+          <div className="sig-field wide">
+            <label htmlFor="spinsSubtitleInput">SpInS Subtitle (Paper 2)</label>
+            <input
+              id="spinsSubtitleInput"
+              type="text"
+              value={spinsSubtitle}
+              placeholder="Default: SpInS Integrated Subject (SpInS)"
+              onFocus={() => {
+                metaFocusedRef.current = true;
+              }}
+              onBlur={() => {
+                metaFocusedRef.current = false;
+              }}
+              onChange={(e) => {
+                const v = e.target.value;
+                setSpinsSubtitle(v);
+                scheduleMetaAutoSave(reportTitle, v, reportPeriod, issueDate, totalSchoolDays);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter')
+                  void saveMeta(
+                    reportTitle,
+                    spinsSubtitle,
+                    reportPeriod,
+                    issueDate,
+                    totalSchoolDays
+                  );
+              }}
+            />
           </div>
           <div className="sig-field">
             <label htmlFor="reportPeriodInput">Report Period (below Title)</label>
@@ -489,11 +544,17 @@ export function ClassView({
               onChange={(e) => {
                 const v = e.target.value;
                 setReportPeriod(v);
-                scheduleMetaAutoSave(reportTitle, v, issueDate, totalSchoolDays);
+                scheduleMetaAutoSave(reportTitle, spinsSubtitle, v, issueDate, totalSchoolDays);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter')
-                  void saveMeta(reportTitle, reportPeriod, issueDate, totalSchoolDays);
+                  void saveMeta(
+                    reportTitle,
+                    spinsSubtitle,
+                    reportPeriod,
+                    issueDate,
+                    totalSchoolDays
+                  );
               }}
             />
           </div>
@@ -513,11 +574,17 @@ export function ClassView({
               onChange={(e) => {
                 const v = e.target.value;
                 setIssueDate(v);
-                scheduleMetaAutoSave(reportTitle, reportPeriod, v, totalSchoolDays);
+                scheduleMetaAutoSave(reportTitle, spinsSubtitle, reportPeriod, v, totalSchoolDays);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter')
-                  void saveMeta(reportTitle, reportPeriod, issueDate, totalSchoolDays);
+                  void saveMeta(
+                    reportTitle,
+                    spinsSubtitle,
+                    reportPeriod,
+                    issueDate,
+                    totalSchoolDays
+                  );
               }}
             />
           </div>
@@ -538,18 +605,26 @@ export function ClassView({
               onChange={(e) => {
                 const v = e.target.value;
                 setTotalSchoolDays(v);
-                scheduleMetaAutoSave(reportTitle, reportPeriod, issueDate, v);
+                scheduleMetaAutoSave(reportTitle, spinsSubtitle, reportPeriod, issueDate, v);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter')
-                  void saveMeta(reportTitle, reportPeriod, issueDate, totalSchoolDays);
+                  void saveMeta(
+                    reportTitle,
+                    spinsSubtitle,
+                    reportPeriod,
+                    issueDate,
+                    totalSchoolDays
+                  );
               }}
             />
           </div>
           <button
             className="btn primary"
             disabled={savingMeta}
-            onClick={() => void saveMeta(reportTitle, reportPeriod, issueDate, totalSchoolDays)}
+            onClick={() =>
+              void saveMeta(reportTitle, spinsSubtitle, reportPeriod, issueDate, totalSchoolDays)
+            }
           >
             {savingMeta ? 'Saving...' : 'Save'}
           </button>

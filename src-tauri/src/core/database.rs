@@ -144,6 +144,11 @@ impl SpinsDatabase {
             .unwrap_or_default()
             .trim()
             .to_string();
+        let spins_subtitle = self
+            .get_setting("spins_subtitle")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         let report_period = self.get_setting("report_period").unwrap_or_default().trim().to_string();
         let issue_date = self.get_setting("issue_date").unwrap_or_default().trim().to_string();
         let total_school_days = self
@@ -170,6 +175,7 @@ impl SpinsDatabase {
 
         ReportMetaConfig {
             report_title,
+            spins_subtitle,
             report_period,
             issue_date,
             total_school_days,
@@ -182,6 +188,7 @@ impl SpinsDatabase {
     pub fn set_report_meta(
         &self,
         report_title: Option<&str>,
+        spins_subtitle: Option<&str>,
         report_period: &str,
         issue_date: &str,
         total_school_days: &str,
@@ -189,6 +196,9 @@ impl SpinsDatabase {
         let cleaned_days: String = total_school_days.chars().filter(|c| c.is_ascii_digit()).collect();
         if let Some(t) = report_title {
             self.set_setting("report_title", t.trim());
+        }
+        if let Some(sub) = spins_subtitle {
+            self.set_setting("spins_subtitle", sub.trim());
         }
         self.set_setting("report_period", report_period.trim());
         self.set_setting("issue_date", issue_date.trim());
@@ -260,6 +270,7 @@ impl SpinsDatabase {
 
     pub fn reset_report_meta(&self) {
         self.set_setting("report_title", "");
+        self.set_setting("spins_subtitle", "");
         self.set_setting("report_period", "");
         self.set_setting("issue_date", "");
         self.set_setting("total_school_days", "");
@@ -520,6 +531,7 @@ impl SpinsDatabase {
             .unwrap_or_default();
         ResolvedReportOptions {
             report_title: meta.report_title,
+            spins_subtitle: meta.spins_subtitle,
             report_period: meta.report_period,
             issue_date: meta.issue_date,
             total_school_days: total_days,

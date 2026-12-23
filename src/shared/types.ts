@@ -69,6 +69,8 @@ export interface ReportStyleConfig {
   studentRowBold: boolean;
   reportTitleSizePx: number;
   reportTitleBold: boolean;
+  spinsSubtitleSizePx: number;
+  spinsSubtitleBold: boolean;
   periodSizePx: number;
   periodBold: boolean;
   titleToPeriodGapPx: number;
@@ -95,6 +97,7 @@ export interface ReportStyleStore {
 
 export interface ResolvedReportOptionsDTO {
   reportTitle?: string;
+  spinsSubtitle?: string;
   reportPeriod: string;
   issueDate: string;
   totalSchoolDays: number | null;
@@ -163,6 +166,7 @@ export interface GradePromotionConfig {
 
 export interface ReportMetaConfig {
   reportTitle: string;
+  spinsSubtitle: string;
   reportPeriod: string;
   issueDate: string;
   totalSchoolDays: string;
@@ -357,7 +361,8 @@ export interface SpinsDesktopAPI {
     reportTitle: string,
     reportPeriod: string,
     issueDate: string,
-    totalSchoolDays: string
+    totalSchoolDays: string,
+    spinsSubtitle?: string
   ) => Promise<AppStateSnapshot>;
   saveGradePromotion: (gradeCode: string, enabled: boolean, text?: string) => Promise<AppStateSnapshot>;
   saveAllPromotions: (enabled: boolean) => Promise<AppStateSnapshot>;

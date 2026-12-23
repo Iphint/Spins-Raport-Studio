@@ -36,6 +36,8 @@ export function A5StudentPapers({
   const academicYear = student.academicYear || 'Academic Year 2026 - 2027';
   const reportTitle =
     options.reportTitle?.trim() || student.reportTitle.trim() || 'HALF YEARLY REPORT CARD';
+  const spinsSubtitle =
+    options.spinsSubtitle?.trim() || 'SpInS Integrated Subject (SpInS)';
   const periodDisp = formatPeriodParens(options.reportPeriod);
   const issueDate = options.issueDate.trim();
   const promotionText = options.promotionEnabled ? options.promotionText.trim() : '';
@@ -179,34 +181,32 @@ export function A5StudentPapers({
           </div>
 
           <div className="a5-report-title p2-title">{reportTitle}</div>
+          {spinsSubtitle && <div className="a5-subtitle">{spinsSubtitle}</div>}
+          {periodDisp && <div className="a5-period p2-period">{periodDisp}</div>}
 
           {visibleSpinsPrograms.length > 0 && (
-            <>
-              <div className="a5-subtitle">SpInS Integrated Subject (SpInS)</div>
-              {periodDisp && <div className="a5-period p2-period">{periodDisp}</div>}
-              <table className={p2TableCls}>
-                <thead>
-                  <tr>
-                    <th className="italic-hdr">Academics</th>
-                    <th className="italic-hdr" style={{ width: '22%' }}>
-                      Grades
-                      <br />
-                      Achieved
-                    </th>
+            <table className={p2TableCls}>
+              <thead>
+                <tr>
+                  <th className="italic-hdr">Academics</th>
+                  <th className="italic-hdr" style={{ width: '22%' }}>
+                    Grades
+                    <br />
+                    Achieved
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleSpinsPrograms.map((p, idx) => (
+                  <tr key={`sp-${idx}`}>
+                    <td className="subj-cell">{p.name}</td>
+                    <td className="grade-blk" style={{ width: '22%' }}>
+                      {p.grade}
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {visibleSpinsPrograms.map((p, idx) => (
-                    <tr key={`sp-${idx}`}>
-                      <td className="subj-cell">{p.name}</td>
-                      <td className="grade-blk" style={{ width: '22%' }}>
-                        {p.grade}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </>
+                ))}
+              </tbody>
+            </table>
           )}
 
           <div className="a5-intra-title">INTRA-CURRICULAR MARKS</div>
