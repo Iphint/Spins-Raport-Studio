@@ -172,12 +172,36 @@ pub struct GradePromotionConfig {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct ReportMetaConfig {
     pub report_period: String,
     pub issue_date: String,
     pub total_school_days: String,
     pub grade_promotions: BTreeMap<String, GradePromotionConfig>,
+    pub class_subject_modes: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveSourceRecord {
+    pub id: String,
+    pub url: String,
+    pub label: String,
+    pub kind: String,
+    pub level_hint: SchoolLevel,
+    pub added_at: String,
+    pub last_synced_at: Option<String>,
+    pub last_file_count: usize,
+    pub last_status: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DriveSourcesStateDTO {
+    pub sources: Vec<DriveSourceRecord>,
+    pub include_drive_on_sync: bool,
+    pub last_sync_at: Option<String>,
+    pub last_sync_summary: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -261,6 +285,8 @@ pub struct ResolvedReportOptions {
     pub promotion_text: String,
     #[serde(default)]
     pub style: ReportStyleConfig,
+    #[serde(default)]
+    pub subject_modes: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -301,6 +327,8 @@ pub struct ClassSummaryDTO {
     pub default_promotion_text: String,
     pub error_count: usize,
     pub warning_count: usize,
+    #[serde(default)]
+    pub subjects: Vec<String>,
     pub students: Vec<StudentSummaryDTO>,
 }
 
@@ -424,6 +452,7 @@ pub struct AppStateSnapshot {
     pub academic_years: Vec<String>,
     pub report_meta: ReportMetaConfig,
     pub report_style: ReportStyleStore,
+    pub drive_sources: DriveSourcesStateDTO,
     pub source_folders: Vec<SourceFolderRecord>,
     pub classes: Vec<ClassSummaryDTO>,
     pub sync_runs: Vec<SyncRunRecord>,

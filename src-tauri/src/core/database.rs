@@ -2,9 +2,9 @@
 
 use crate::formatters::default_promotion_text;
 use crate::models::{
-    AuditIssue, ClassSummaryDTO, GradePromotionConfig, ReportMetaConfig, ReportStyleConfig,
-    ReportStyleStore, ResolvedReportOptions, SchoolLevel, SourceFolderRecord, StoredFileRecord,
-    SyncRunRecord,
+    AuditIssue, ClassSummaryDTO, DriveSourceRecord, DriveSourcesStateDTO, GradePromotionConfig,
+    ReportMetaConfig, ReportStyleConfig, ReportStyleStore, ResolvedReportOptions, SchoolLevel,
+    SourceFolderRecord, StoredFileRecord, SyncRunRecord,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -150,12 +150,19 @@ impl SpinsDatabase {
             .get_setting("grade_promotions")
             .and_then(|raw| serde_json::from_str::<BTreeMap<String, GradePromotionConfig>>(&raw).ok())
             .unwrap_or_default();
+        let class_subject_modes = self
+            .get_setting("class_subject_modes")
+            .and_then(|raw| {
+                serde_json::from_str::<BTreeMap<String, BTreeMap<String, String>>>(&raw).ok()
+            })
+            .unwrap_or_default();
 
         ReportMetaConfig {
             report_period,
             issue_date,
             total_school_days,
             grade_promotions,
+            class_subject_modes,
         }
     }
 
@@ -234,7 +241,105 @@ impl SpinsDatabase {
         self.set_setting("issue_date", "");
         self.set_setting("total_school_days", "");
         self.set_setting("grade_promotions", "{}");
+        self.set_setting("class_subject_modes", "{}");
         self.set_setting("report_style_store", "");
+    }
+
+    // --- Per-Class Core vs Non-Core Subject Modes ---
+    pub fn set_class_subject_mode(&self, grade_code: &str, subject_name: &str, mode: &str) {
+        let gc = grade_code.trim().to_string();
+        let subj_key = subject_name.trim().to_lowercase();
+        if gc.is_empty() || subj_key.is_empty() {
+            return;
+        }
+        let normalized_mode = match mode.trim().to_lowercase().as_str() {
+            "non_core" | "non-core" | "grade" | "letter" => "non_core".to_string(),
+            _ => "core".to_string(),
+        };
+        let mut meta = self.get_report_meta();
+        meta.class_subject_modes
+            .entry(gc)
+            .or_default()
+            .insert(subj_key, normalized_mode);
+        if let Ok(json) = serde_json::to_string(&meta.class_subject_modes) {
+            self.set_setting("class_subject_modes", &json);
+        }
+    }
+
+    pub fn reset_class_subject_modes(&self, grade_code: &str) {
+        let mut meta = self.get_report_meta();
+        if meta.class_subject_modes.remove(grade_code.trim()).is_some() {
+            if let Ok(json) = serde_json::to_string(&meta.class_subject_modes) {
+                self.set_setting("class_subject_modes", &json);
+            }
+        }
+    }
+
+    // --- Attached Google Drive Live Consolidation Sources ---
+    pub fn get_drive_sources_state(&self) -> DriveSourcesStateDTO {
+        let mut st = self
+            .get_setting("drive_sources_state")
+            .and_then(|raw| serde_json::from_str::<DriveSourcesStateDTO>(&raw).ok())
+            .unwrap_or_else(|| DriveSourcesStateDTO {
+                sources: Vec::new(),
+                include_drive_on_sync: true,
+                last_sync_at: None,
+                last_sync_summary: String::new(),
+            });
+        // Default include_drive_on_sync to true when unset
+        if self.get_setting("drive_sources_state").is_none() {
+            st.include_drive_on_sync = true;
+        }
+        st
+    }
+
+    pub fn save_drive_sources_state(&self, st: &DriveSourcesStateDTO) {
+        if let Ok(json) = serde_json::to_string(st) {
+            self.set_setting("drive_sources_state", &json);
+        }
+    }
+
+    pub fn upsert_drive_source(&self, rec: DriveSourceRecord) {
+        let mut st = self.get_drive_sources_state();
+        if let Some(existing) = st.sources.iter_mut().find(|s| s.url == rec.url) {
+            existing.label = rec.label;
+            existing.level_hint = rec.level_hint;
+            existing.kind = rec.kind;
+        } else {
+            st.sources.push(rec);
+        }
+        self.save_drive_sources_state(&st);
+    }
+
+    pub fn remove_drive_source(&self, id: &str) {
+        let mut st = self.get_drive_sources_state();
+        st.sources.retain(|s| s.id != id);
+        self.save_drive_sources_state(&st);
+    }
+
+    pub fn set_include_drive_on_sync(&self, enabled: bool) {
+        let mut st = self.get_drive_sources_state();
+        st.include_drive_on_sync = enabled;
+        self.save_drive_sources_state(&st);
+    }
+
+    pub fn update_drive_source_status(&self, id: &str, file_count: usize, status: &str) {
+        let mut st = self.get_drive_sources_state();
+        let now = Utc::now().to_rfc3339();
+        if let Some(item) = st.sources.iter_mut().find(|s| s.id == id) {
+            item.last_synced_at = Some(now.clone());
+            item.last_file_count = file_count;
+            item.last_status = status.to_string();
+        }
+        st.last_sync_at = Some(now);
+        self.save_drive_sources_state(&st);
+    }
+
+    pub fn set_drive_sync_summary(&self, summary: &str) {
+        let mut st = self.get_drive_sources_state();
+        st.last_sync_at = Some(Utc::now().to_rfc3339());
+        st.last_sync_summary = summary.to_string();
+        self.save_drive_sources_state(&st);
     }
 
     // --- Report Typography & Print Style (Massive Global + Per-Class Overrides) ---
@@ -317,6 +422,11 @@ impl SpinsDatabase {
         } else {
             String::new()
         };
+        let subject_modes = meta
+            .class_subject_modes
+            .get(grade_code)
+            .cloned()
+            .unwrap_or_default();
         ResolvedReportOptions {
             report_period: meta.report_period,
             issue_date: meta.issue_date,
@@ -324,6 +434,7 @@ impl SpinsDatabase {
             promotion_enabled: promo_enabled,
             promotion_text: promo_text,
             style: resolved_style,
+            subject_modes,
         }
     }
 

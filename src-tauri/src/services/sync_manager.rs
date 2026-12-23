@@ -11,9 +11,9 @@ use crate::formatters::{
 };
 use crate::models::{
     AppAssetsDTO, AppStateSnapshot, ArchiveEntryDTO, ArchiveInspectDTO, AuditIssue, AuditTotals,
-    ClassReportDataDTO, ClassSummaryDTO, ClassWorkbookData, ExportProgressEvent, HtmlWriteEntry,
-    PdfRenderJobDTO, ReportStyleConfig, ResolvedReportOptions, SchoolLevel, Severity,
-    StoredFileRecord, StudentSummaryDTO, SyncRunRecord,
+    ClassReportDataDTO, ClassSummaryDTO, ClassWorkbookData, DriveSourceRecord, ExportProgressEvent,
+    HtmlWriteEntry, PdfRenderJobDTO, ReportStyleConfig, ResolvedReportOptions, SchoolLevel,
+    Severity, StoredFileRecord, StudentSummaryDTO, SyncRunRecord,
 };
 use crate::renderers::assets::{
     corsiva_font_face_css, logo_cambridge_dark_data_uri, logo_seal_data_uri,
@@ -22,6 +22,9 @@ use crate::renderers::pdf_browser::render_html_to_pdf_file;
 use crate::services::archive_service::{
     delete_archive as delete_archive_dir, inspect_archive_db, list_archives, normalize_year_label,
     restore_consolidation_from_archive, save_term_archive,
+};
+use crate::services::drive_sync::{
+    parse_google_drive_url, pull_drive_source_to_consolidation, ParsedDriveUrl,
 };
 use crate::services::workspace_files::{
     canonical_bucket_name, clean_canonical_path, clear_workspace_output, copy_folder_xlsx,
@@ -39,7 +42,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-pub const A5_TEMPLATE_VERSION: &str = "jsx_a5_v1";
+pub const A5_TEMPLATE_VERSION: &str = "jsx_a5_v2_subject_modes";
 
 pub type StateCallback = Arc<dyn Fn(&AppStateSnapshot) + Send + Sync>;
 pub type ProgressCallback = Arc<dyn Fn(&ExportProgressEvent) + Send + Sync>;
@@ -388,6 +391,17 @@ impl SyncManager {
             .filter(|i| i.severity == Severity::Warning)
             .count();
 
+        let mut subjects: Vec<String> = Vec::new();
+        let mut seen_subj: HashSet<String> = HashSet::new();
+        for s in &wb.students {
+            for subj in &s.subjects {
+                let k = subj.name.trim().to_lowercase();
+                if !k.is_empty() && seen_subj.insert(k) {
+                    subjects.push(subj.name.clone());
+                }
+            }
+        }
+
         let meta = self.db.get_report_meta();
         let promo_cfg = meta.grade_promotions.get(&wb.grade_code);
         let def_promo = default_promotion_text(&wb.grade_code);
@@ -412,6 +426,7 @@ impl SyncManager {
             default_promotion_text: def_promo,
             error_count: err_count,
             warning_count: warn_count,
+            subjects,
             students: students_dto,
         })
     }
@@ -954,6 +969,212 @@ impl SyncManager {
         self.get_state_snapshot()
     }
 
+    pub fn save_class_subject_mode(
+        &mut self,
+        grade_code: &str,
+        subject_name: &str,
+        mode: &str,
+    ) -> AppStateSnapshot {
+        self.db
+            .set_class_subject_mode(grade_code, subject_name, mode);
+        self.emit_state();
+        self.get_state_snapshot()
+    }
+
+    pub fn reset_class_subject_modes(&mut self, grade_code: &str) -> AppStateSnapshot {
+        self.db.reset_class_subject_modes(grade_code);
+        self.emit_state();
+        self.get_state_snapshot()
+    }
+
+    pub fn add_drive_source(
+        &mut self,
+        url: &str,
+        label: &str,
+        level_hint: SchoolLevel,
+    ) -> Result<DriveSourceRecord, String> {
+        let parsed = parse_google_drive_url(url)?;
+        let (kind, id_part) = match parsed {
+            ParsedDriveUrl::Folder(id) => ("folder", id),
+            ParsedDriveUrl::Spreadsheet(id) => ("spreadsheet", id),
+            ParsedDriveUrl::File(id) => ("file", id),
+        };
+        let clean_label = if label.trim().is_empty() {
+            match kind {
+                "folder" => format!("Google Drive Folder ({})", &id_part[..id_part.len().min(8)]),
+                "spreadsheet" => format!("Google Sheet ({})", &id_part[..id_part.len().min(8)]),
+                _ => format!("Drive Excel ({})", &id_part[..id_part.len().min(8)]),
+            }
+        } else {
+            label.trim().to_string()
+        };
+        let rec = DriveSourceRecord {
+            id: format!("{kind}_{id_part}"),
+            url: url.trim().to_string(),
+            label: clean_label,
+            kind: kind.to_string(),
+            level_hint,
+            added_at: Utc::now().to_rfc3339(),
+            last_synced_at: None,
+            last_file_count: 0,
+            last_status: "Attached (not synced yet)".to_string(),
+        };
+        self.db.upsert_drive_source(rec.clone());
+        self.emit_state();
+        Ok(rec)
+    }
+
+    pub fn remove_drive_source(&mut self, id: &str) -> AppStateSnapshot {
+        self.db.remove_drive_source(id);
+        self.emit_state();
+        self.get_state_snapshot()
+    }
+
+    pub fn set_include_drive_on_sync(&mut self, enabled: bool) -> AppStateSnapshot {
+        self.db.set_include_drive_on_sync(enabled);
+        self.emit_state();
+        self.get_state_snapshot()
+    }
+
+    /// Attaches a local Google Drive Desktop folder directly as a live watched Consolidation source
+    /// (zero copying; Auto-Watch automatically detects changes synced down by Google Drive Desktop).
+    pub fn attach_live_local_folder(&mut self, folder_path: &Path) -> Result<usize, String> {
+        let abs = clean_canonical_path(folder_path);
+        if !abs.is_dir() {
+            return Err(format!("Folder does not exist: {}", abs.display()));
+        }
+        let mut added = 0usize;
+        let direct_xlsx = list_xlsx_in_dir(&abs);
+        if !direct_xlsx.is_empty() {
+            let base = abs
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Google Drive Consolidation".into());
+            let lvl = detect_level_from_folder(&base).unwrap_or_else(|| {
+                direct_xlsx
+                    .first()
+                    .and_then(|f| f.file_name())
+                    .map(|s| detect_level_from_filename(&s.to_string_lossy()))
+                    .unwrap_or(SchoolLevel::Other)
+            });
+            self.db.upsert_source_folder(&abs, &format!("{base} (Drive Live)"), lvl);
+            added += 1;
+        } else if let Ok(rd) = fs::read_dir(&abs) {
+            for entry in rd.filter_map(Result::ok) {
+                let cpath = entry.path();
+                if !cpath.is_dir() {
+                    continue;
+                }
+                let cname = entry.file_name().to_string_lossy().to_string();
+                if cname.starts_with('.') {
+                    continue;
+                }
+                let child_xlsx = list_xlsx_in_dir(&cpath);
+                if !child_xlsx.is_empty() || detect_level_from_folder(&cname).is_some() {
+                    let lvl = detect_level_from_folder(&cname).unwrap_or_else(|| {
+                        child_xlsx
+                            .first()
+                            .and_then(|f| f.file_name())
+                            .map(|s| detect_level_from_filename(&s.to_string_lossy()))
+                            .unwrap_or(SchoolLevel::Other)
+                    });
+                    self.db
+                        .upsert_source_folder(&cpath, &format!("{cname} (Drive Live)"), lvl);
+                    added += 1;
+                }
+            }
+        }
+        if added == 0 {
+            let base = abs
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Google Drive Consolidation".into());
+            let lvl = detect_level_from_folder(&base).unwrap_or(SchoolLevel::Other);
+            self.db.upsert_source_folder(&abs, &format!("{base} (Drive Live)"), lvl);
+            added = 1;
+        }
+        self.sync_all("drive-local-attach", false, Some(false));
+        Ok(added)
+    }
+
+    /// Pulls latest Excel/Sheets data from attached Google Drive links into `<OutputDir>/Consolidation/`
+    /// as the primary data source, registers touched folders, and immediately runs `sync_all`.
+    pub fn sync_drive_sources(
+        &mut self,
+        only_source_id: Option<&str>,
+    ) -> Result<(usize, Vec<String>, AppStateSnapshot), String> {
+        let output_dir = self
+            .get_output_dir()
+            .ok_or_else(|| "Output directory not set".to_string())?;
+        let st = self.db.get_drive_sources_state();
+        let targets: Vec<DriveSourceRecord> = st
+            .sources
+            .into_iter()
+            .filter(|s| only_source_id.map(|id| s.id == id).unwrap_or(true))
+            .collect();
+
+        if targets.is_empty() {
+            return Err("No Google Drive links attached yet.".into());
+        }
+
+        let mut total_downloaded = 0usize;
+        let mut all_warnings: Vec<String> = Vec::new();
+        let mut errors: Vec<String> = Vec::new();
+
+        for (idx, src) in targets.iter().enumerate() {
+            self.emit_progress(
+                "drive-sync",
+                idx + 1,
+                targets.len(),
+                format!("Pulling latest files from Google Drive: {}...", src.label),
+            );
+            match pull_drive_source_to_consolidation(src, &output_dir) {
+                Ok(summary) => {
+                    for (dir_path, bucket_lbl, lvl) in &summary.touched_buckets {
+                        self.db.upsert_source_folder(dir_path, bucket_lbl, *lvl);
+                    }
+                    total_downloaded += summary.files_downloaded;
+                    let status = if summary.warnings.is_empty() {
+                        format!("Synced {} file(s)", summary.files_downloaded)
+                    } else {
+                        format!(
+                            "Synced {} file(s) ({} warning)",
+                            summary.files_downloaded,
+                            summary.warnings.len()
+                        )
+                    };
+                    self.db
+                        .update_drive_source_status(&src.id, summary.files_downloaded, &status);
+                    all_warnings.extend(summary.warnings);
+                }
+                Err(e) => {
+                    self.db
+                        .update_drive_source_status(&src.id, 0, &format!("Error: {e}"));
+                    errors.push(format!("{}: {e}", src.label));
+                }
+            }
+        }
+
+        if total_downloaded == 0 && !errors.is_empty() {
+            let err_msg = errors.join(" | ");
+            self.db
+                .set_drive_sync_summary(&format!("Drive sync failed: {err_msg}"));
+            self.emit_state();
+            return Err(err_msg);
+        }
+
+        let summary_txt = format!(
+            "Pulled {total_downloaded} Excel file(s) from {} Google Drive source(s)",
+            targets.len()
+        );
+        self.db.set_drive_sync_summary(&summary_txt);
+
+        // Immediately parse pulled workbooks into SQLite & reports!
+        let snap = self.sync_all("drive-sync", false, Some(false));
+        all_warnings.extend(errors);
+        Ok((total_downloaded, all_warnings, snap))
+    }
+
     pub fn delete_class(
         &mut self,
         grade_code: &str,
@@ -976,6 +1197,7 @@ impl SyncManager {
         );
         self.db.delete_file_record(&target.file_path);
         self.db.remove_grade_promotion(grade_code);
+        self.db.reset_class_subject_modes(grade_code);
         self.workbook_cache.remove(&target.file_path);
 
         if delete_source_file {
@@ -1147,6 +1369,7 @@ impl SyncManager {
         let sync_runs = self.db.list_sync_runs(20);
         let report_meta = self.db.get_report_meta();
         let report_style = self.db.get_report_style_store();
+        let drive_sources = self.db.get_drive_sources_state();
         let inferred_school_days = self.compute_inferred_school_days();
         let detected_academic_year = self.detect_academic_year();
         let archives = match self.get_output_dir() {
@@ -1224,6 +1447,7 @@ impl SyncManager {
             academic_years,
             report_meta,
             report_style,
+            drive_sources,
             source_folders,
             classes,
             sync_runs,

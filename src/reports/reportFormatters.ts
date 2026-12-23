@@ -24,6 +24,21 @@ export function isGradeOnlySubject(name: string): boolean {
   return GRADE_ONLY_SUBJECTS.has(name.trim().toLowerCase());
 }
 
+/**
+ * Determines whether a subject is Non-Core (letter grade only, excluded from Grand Total)
+ * or Core (numeric mark /100, included in Grand Total & Percentage), honoring per-class overrides.
+ */
+export function isNonCoreSubject(
+  name: string,
+  subjectModes?: Record<string, string> | null
+): boolean {
+  const key = name.trim().toLowerCase();
+  const explicit = subjectModes?.[key];
+  if (explicit === 'core') return false;
+  if (explicit === 'non_core') return true;
+  return isGradeOnlySubject(name);
+}
+
 export function a5SubjectLabel(name: string): string {
   const low = name.trim().toLowerCase();
   if (low === 'ppkn') return 'Social Studies & Citizenship (PPKN)';

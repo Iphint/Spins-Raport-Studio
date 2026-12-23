@@ -166,3 +166,36 @@ export function SlidersIcon({ className = 'ic' }: IconProps) {
     </svg>
   );
 }
+
+export function CloudIcon({ className = 'ic' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4.5 12.5h7.2a2.8 2.8 0 0 0 .4-5.57A4.2 4.2 0 0 0 4 6.2a2.6 2.6 0 0 0 .5 6.3Z" />
+      <path d="M8 10.5V7.2m0 0-1.5 1.5M8 7.2l1.5 1.5" />
+    </svg>
+  );
+}
+
+export function ExternalLinkIcon({ className = 'ic' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M6.5 4H3.8A1.3 1.3 0 0 0 2.5 5.3v6.9a1.3 1.3 0 0 0 1.3 1.3h6.9a1.3 1.3 0 0 0 1.3-1.3V9.5" />
+    </svg>
+  );
+}

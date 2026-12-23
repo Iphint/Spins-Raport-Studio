@@ -100,6 +100,7 @@ export interface ResolvedReportOptionsDTO {
   promotionEnabled: boolean;
   promotionText: string;
   style?: ReportStyleConfig;
+  subjectModes?: Record<string, string>;
 }
 
 export interface ClassReportDataDTO {
@@ -163,6 +164,34 @@ export interface ReportMetaConfig {
   issueDate: string;
   totalSchoolDays: string;
   gradePromotions: Record<string, GradePromotionConfig>;
+  classSubjectModes: Record<string, Record<string, string>>;
+}
+
+export interface DriveSourceRecord {
+  id: string;
+  url: string;
+  label: string;
+  kind: 'folder' | 'spreadsheet' | 'file' | string;
+  levelHint: SchoolLevel;
+  addedAt: string;
+  lastSyncedAt: string | null;
+  lastFileCount: number;
+  lastStatus: string;
+}
+
+export interface DriveSourcesStateDTO {
+  sources: DriveSourceRecord[];
+  includeDriveOnSync: boolean;
+  lastSyncAt: string | null;
+  lastSyncSummary: string;
+}
+
+export interface DriveSyncResult {
+  ok: boolean;
+  filesDownloaded: number;
+  warnings: string[];
+  state: AppStateSnapshot;
+  error?: string;
 }
 
 export interface StudentSummaryDTO {
@@ -197,6 +226,7 @@ export interface ClassSummaryDTO {
   defaultPromotionText: string;
   errorCount: number;
   warningCount: number;
+  subjects?: string[];
   students: StudentSummaryDTO[];
 }
 
@@ -264,6 +294,7 @@ export interface AppStateSnapshot {
   academicYears: string[];
   reportMeta: ReportMetaConfig;
   reportStyle: ReportStyleStore;
+  driveSources: DriveSourcesStateDTO;
   sourceFolders: SourceFolderRecord[];
   classes: ClassSummaryDTO[];
   syncRuns: SyncRunRecord[];
@@ -321,6 +352,24 @@ export interface SpinsDesktopAPI {
   saveGlobalReportStyle: (style: ReportStyleConfig, clearOverrides?: boolean) => Promise<AppStateSnapshot>;
   saveClassReportStyle: (gradeCode: string, style: ReportStyleConfig | null) => Promise<AppStateSnapshot>;
   resetReportStyle: (gradeCode?: string | null) => Promise<AppStateSnapshot>;
+  saveClassSubjectMode: (gradeCode: string, subjectName: string, mode: 'core' | 'non_core') => Promise<AppStateSnapshot>;
+  resetClassSubjectModes: (gradeCode: string) => Promise<AppStateSnapshot>;
+  addDriveSource: (
+    url: string,
+    label: string,
+    levelHint?: SchoolLevel,
+    syncImmediately?: boolean
+  ) => Promise<DriveSyncResult>;
+  removeDriveSource: (id: string) => Promise<AppStateSnapshot>;
+  syncDriveSources: (sourceId?: string | null) => Promise<DriveSyncResult>;
+  setIncludeDriveOnSync: (enabled: boolean) => Promise<AppStateSnapshot>;
+  attachLiveDriveFolderDialog: () => Promise<{
+    ok: boolean;
+    added: number;
+    state: AppStateSnapshot;
+    error?: string;
+  }>;
+  openExternalUrl: (url: string) => Promise<{ ok: boolean; error?: string }>;
   deleteClass: (gradeCode: string, deleteSourceFile: boolean) => Promise<{ ok: boolean; state: AppStateSnapshot; error?: string }>;
   resetData: (mode: 'output_only' | 'full') => Promise<AppStateSnapshot>;
 

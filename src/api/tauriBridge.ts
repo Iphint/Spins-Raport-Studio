@@ -7,11 +7,13 @@ import type {
   ArchiveInspectDTO,
   BatchPdfResult,
   ClassReportDataDTO,
+  DriveSyncResult,
   ExportProgressEvent,
   HtmlWriteEntry,
   PdfRenderJobDTO,
   RenderedPdfResult,
   ReportStyleConfig,
+  SchoolLevel,
   SpinsDesktopAPI,
 } from '../shared/types';
 
@@ -81,6 +83,41 @@ export function createTauriApi(): TauriDesktopBridge {
 
     resetReportStyle: (gradeCode?: string | null) =>
       invoke<AppStateSnapshot>('reset_report_style', { gradeCode: gradeCode ?? null }),
+
+    saveClassSubjectMode: (gradeCode: string, subjectName: string, mode: 'core' | 'non_core') =>
+      invoke<AppStateSnapshot>('save_class_subject_mode', { gradeCode, subjectName, mode }),
+
+    resetClassSubjectModes: (gradeCode: string) =>
+      invoke<AppStateSnapshot>('reset_class_subject_modes', { gradeCode }),
+
+    addDriveSource: (
+      url: string,
+      label: string,
+      levelHint: SchoolLevel = 'Other',
+      syncImmediately = true
+    ) =>
+      invoke<DriveSyncResult>('add_drive_source', {
+        url,
+        label,
+        levelHint,
+        syncImmediately,
+      }),
+
+    removeDriveSource: (id: string) => invoke<AppStateSnapshot>('remove_drive_source', { id }),
+
+    syncDriveSources: (sourceId?: string | null) =>
+      invoke<DriveSyncResult>('sync_drive_sources', { sourceId: sourceId ?? null }),
+
+    setIncludeDriveOnSync: (enabled: boolean) =>
+      invoke<AppStateSnapshot>('set_include_drive_on_sync', { enabled }),
+
+    attachLiveDriveFolderDialog: () =>
+      invoke<{ ok: boolean; added: number; state: AppStateSnapshot; error?: string }>(
+        'attach_live_drive_folder_dialog'
+      ),
+
+    openExternalUrl: (url: string) =>
+      invoke<{ ok: boolean; error?: string }>('open_external_url', { url }),
 
     deleteClass: (gradeCode: string, deleteSourceFile: boolean) =>
       invoke<{ ok: boolean; state: AppStateSnapshot; error?: string }>('delete_class', {

@@ -15,6 +15,7 @@ import {
   exportTargetPdfFromJsx,
   openStudentHtmlFromJsx,
 } from '../reports/jsxReportService';
+import { a5SubjectLabel, isNonCoreSubject } from '../reports/reportFormatters';
 import type { AppStateSnapshot, StudentSummaryDTO } from '../shared/types';
 
 interface ClassViewProps {
@@ -73,6 +74,11 @@ export function ClassView({
   const promoOn = Boolean(promoEntry?.enabled);
   const resolvedPromoText = promoEntry?.text || cls?.defaultPromotionText || '';
   const [promoText, setPromoText] = useState(resolvedPromoText);
+  const [subjectsExpanded, setSubjectsExpanded] = useState(false);
+
+  const classSubjectModes = cls ? (state.reportMeta.classSubjectModes?.[cls.gradeCode] ?? {}) : {};
+  const classSubjects = cls?.subjects ?? [];
+  const hasCustomSubjectModes = Object.keys(classSubjectModes).length > 0;
 
   useEffect(() => {
     setPromoText(resolvedPromoText);
@@ -501,6 +507,74 @@ export function ClassView({
             All OFF
           </button>
         </div>
+
+        {/* Per-Class Core (Numeric Marks /100) vs Non-Core (Letter Grade Only) Subject Configuration */}
+        {classSubjects.length > 0 && (
+          <div className="subject-mode-bar">
+            <div className="subject-mode-head">
+              <div className="subject-mode-title-wrap">
+                <span className="sig-bar-tag">{cls.gradeDisplay}</span>
+                <span className="subject-mode-title">
+                  Subject Type: <strong>Core</strong> (Marks /100) vs <strong>Non-Core</strong> (Letter Grade)
+                </span>
+                <span className="subject-mode-counts">
+                  {classSubjects.filter((s) => !isNonCoreSubject(s, classSubjectModes)).length} Core &middot;{' '}
+                  {classSubjects.filter((s) => isNonCoreSubject(s, classSubjectModes)).length} Non-Core
+                </span>
+              </div>
+              <div className="head-actions">
+                {hasCustomSubjectModes && (
+                  <button
+                    className="btn ghost sm"
+                    title="Reset subject Core/Non-Core classification for this class back to automatic default"
+                    onClick={async () => {
+                      const next = await api.resetClassSubjectModes(cls.gradeCode);
+                      onStateChange(next);
+                      onToast(`Reset Core / Non-Core subjects for ${cls.gradeDisplay} to default.`);
+                    }}
+                  >
+                    Reset Auto
+                  </button>
+                )}
+                <button
+                  className="btn sm"
+                  onClick={() => setSubjectsExpanded((v) => !v)}
+                >
+                  {subjectsExpanded ? 'Hide Subjects' : 'Configure Subjects'}
+                </button>
+              </div>
+            </div>
+
+            {subjectsExpanded && (
+              <div className="subject-chip-grid">
+                {classSubjects.map((subj) => {
+                  const nonCore = isNonCoreSubject(subj, classSubjectModes);
+                  const nextMode: 'core' | 'non_core' = nonCore ? 'core' : 'non_core';
+                  return (
+                    <button
+                      key={subj}
+                      type="button"
+                      className={`subj-chip ${nonCore ? 'non-core' : 'core'}`}
+                      title={`Click to switch ${a5SubjectLabel(subj)} to ${nonCore ? 'Core (Numeric Marks /100)' : 'Non-Core (Letter Grade only)'}`}
+                      onClick={async () => {
+                        const next = await api.saveClassSubjectMode(cls.gradeCode, subj, nextMode);
+                        onStateChange(next);
+                        onToast(
+                          `${cls.gradeDisplay} · ${a5SubjectLabel(subj)} -> ${
+                            nextMode === 'core' ? 'Core (Marks /100)' : 'Non-Core (Letter Grade)'
+                          }`
+                        );
+                      }}
+                    >
+                      <span className="subj-chip-name">{a5SubjectLabel(subj)}</span>
+                      <span className="subj-chip-badge">{nonCore ? 'Non-Core · A+' : 'Core · 100'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Student Roster Table */}
         <div className="panel-card">

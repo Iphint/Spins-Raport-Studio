@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import type { AppStateSnapshot } from '../shared/types';
 import { fmtTime } from '../utils/format';
-import { ArchiveIcon, AuditIcon, ClassesIcon, FolderIcon, SearchIcon, SlidersIcon } from './Icons';
+import { ArchiveIcon, AuditIcon, ClassesIcon, CloudIcon, FolderIcon, SearchIcon, SlidersIcon } from './Icons';
 
-export type ActiveView = 'class' | 'style' | 'folders' | 'archive' | 'audit';
+export type ActiveView = 'class' | 'style' | 'folders' | 'drive' | 'archive' | 'audit';
 
 interface SidebarProps {
   state: AppStateSnapshot;
@@ -85,6 +85,21 @@ export function Sidebar({
             <span>Folders &amp; Sync</span>
           </span>
           <span className="nav-count">{state.sourceFolders.length}</span>
+        </button>
+
+        <button
+          className={`nav-item ${activeView === 'drive' ? 'active' : ''}`}
+          onClick={() => onChangeView('drive')}
+        >
+          <span className="nav-left">
+            <CloudIcon />
+            <span>Drive Source</span>
+          </span>
+          {(state.driveSources?.sources?.length ?? 0) > 0 && (
+            <span className="nav-count" title="Attached Google Drive live sources">
+              {state.driveSources.sources.length}
+            </span>
+          )}
         </button>
 
         <button

@@ -22,6 +22,7 @@ import type {
 import { ArchiveView } from './views/ArchiveView';
 import { AuditView } from './views/AuditView';
 import { ClassView } from './views/ClassView';
+import { DriveSourceView } from './views/DriveSourceView';
 import { FoldersView } from './views/FoldersView';
 import { ReportStyleView } from './views/ReportStyleView';
 
@@ -288,6 +289,23 @@ export function App() {
           }
         }}
         onSync={async () => {
+          const hasDrive =
+            state.driveSources?.includeDriveOnSync &&
+            (state.driveSources?.sources?.length ?? 0) > 0;
+          if (hasDrive) {
+            showToast('Pulling latest Consolidation updates from Google Drive...');
+            const drv = await api.syncDriveSources(null);
+            applyState(drv.state);
+            if (drv.state.classes.length > 0) {
+              void syncAllHtmlFiles(api, drv.state.assets).catch(() => {});
+            }
+            showToast(
+              drv.ok
+                ? `Synced ${drv.filesDownloaded} file(s) from Google Drive · ${drv.state.auditTotals.totalClasses} classes ready.`
+                : `Drive sync warning: ${drv.error ?? 'Fallback to local sync'}`
+            );
+            return;
+          }
           showToast('Checking managed Consolidation folders for updates...');
           const next = await api.syncNow({ force: false });
           applyState(next);
@@ -365,6 +383,16 @@ export function App() {
               onToast={showToast}
               onConfirm={confirmAction}
               onAddFolder={handleAddFolder}
+            />
+          )}
+
+          {activeView === 'drive' && (
+            <DriveSourceView
+              api={api}
+              state={state}
+              onStateChange={applyState}
+              onToast={showToast}
+              onConfirm={confirmAction}
             />
           )}
 

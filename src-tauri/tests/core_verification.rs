@@ -114,6 +114,35 @@ fn verify_full_rust_jsx_a5_core_and_headless_pdf() {
     assert_eq!(g7_reset.options.style.logo_size_px, 78.0, "Reset restores official default");
     println!("[PASS] Report Style Massive (Global) + Per-Class Custom Override & Reset verified!");
 
+    // 4c. Verify Per-Class Core vs Non-Core Subject Mode Config
+    assert!(!g7_after.subjects.is_empty(), "ClassSummaryDTO must list detected Excel subjects");
+    mgr.save_class_subject_mode("7P", "Mandarin", "core");
+    mgr.save_class_subject_mode("7P", "Science", "non_core");
+    let g7_modes = mgr.get_class_report_data("7P").unwrap();
+    assert_eq!(g7_modes.options.subject_modes.get("mandarin").map(String::as_str), Some("core"));
+    assert_eq!(g7_modes.options.subject_modes.get("science").map(String::as_str), Some("non_core"));
+    let g8_modes = mgr.get_class_report_data("8P").unwrap();
+    assert!(g8_modes.options.subject_modes.is_empty(), "Subject modes must be scoped per class");
+    mgr.reset_class_subject_modes("7P");
+    assert!(mgr.get_class_report_data("7P").unwrap().options.subject_modes.is_empty());
+    println!("[PASS] Per-Class Core vs Non-Core Subject Modes verified!");
+
+    // 4d. Verify Google Drive Live Source Registration, Toggle & Remove
+    let rec = mgr
+        .add_drive_source(
+            "https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWx",
+            "SpInS Live Drive Consolidation",
+            SchoolLevel::Other,
+        )
+        .expect("add_drive_source");
+    assert_eq!(rec.kind, "folder");
+    let snap_drv = mgr.set_include_drive_on_sync(true);
+    assert_eq!(snap_drv.drive_sources.sources.len(), 1);
+    assert!(snap_drv.drive_sources.include_drive_on_sync);
+    let snap_drv_rem = mgr.remove_drive_source(&rec.id);
+    assert_eq!(snap_drv_rem.drive_sources.sources.len(), 0);
+    println!("[PASS] Google Drive Live Consolidation Source attach, toggle & remove verified!");
+
     // 5. Write JSX-rendered HTML files + verify ZIP & Headless Chromium A5 PDF
     let sample_html = r#"<!DOCTYPE html><html><head><style>@page{size:148mm 210mm;margin:0;}body{margin:0;}.p{width:148mm;height:210mm;page-break-after:always;}.p:last-child{page-break-after:auto;}</style></head><body><div class="p">Paper 1</div><div class="p">Paper 2</div><div class="p">Paper 3</div></body></html>"#;
     let written = mgr

@@ -15,7 +15,7 @@ import {
   formatAttendanceSentence,
   formatMark,
   formatPeriodParens,
-  isGradeOnlySubject,
+  isNonCoreSubject,
 } from './reportFormatters';
 import { reportStyleToCssVars } from './reportStyleCss';
 
@@ -39,13 +39,13 @@ export function A5StudentPapers({
   const issueDate = options.issueDate.trim();
   const promotionText = options.promotionEnabled ? options.promotionText.trim() : '';
 
-  // Separate Major (numeric marks /100) vs Grade-Only subjects.
+  // Separate Core (numeric marks /100) vs Non-Core (letter grade only) honoring per-class config.
   // Omit any subject lesson that has no score/grade entered for this student.
   const majorSubjects = student.subjects.filter(
-    (s) => !isGradeOnlySubject(s.name) && s.markDisplay.trim() !== ''
+    (s) => !isNonCoreSubject(s.name, options.subjectModes) && s.markDisplay.trim() !== ''
   );
   const gradeOnlySubjects = student.subjects.filter(
-    (s) => isGradeOnlySubject(s.name) && s.grade.trim() !== ''
+    (s) => isNonCoreSubject(s.name, options.subjectModes) && s.grade.trim() !== ''
   );
   const visibleSubjectsCount = majorSubjects.length + gradeOnlySubjects.length;
 

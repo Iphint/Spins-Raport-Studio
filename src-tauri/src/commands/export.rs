@@ -6,6 +6,7 @@ use serde::Serialize;
 use std::fs;
 use std::path::Path;
 use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Serialize)]
@@ -49,6 +50,25 @@ pub struct ZipExportResult {
 #[serde(rename_all = "camelCase")]
 pub struct SimpleOkResult {
     pub ok: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveSyncResult {
+    pub ok: bool,
+    pub files_downloaded: usize,
+    pub warnings: Vec<String>,
+    pub state: AppStateSnapshot,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachLiveFolderResult {
+    pub ok: bool,
+    pub added: usize,
+    pub state: AppStateSnapshot,
     pub error: Option<String>,
 }
 
@@ -289,6 +309,187 @@ pub async fn open_path(target_path: String, app: AppHandle) -> Result<SimpleOkRe
             error: Some(e),
         }),
     }
+}
+
+#[tauri::command]
+pub async fn open_external_url(url: String, app: AppHandle) -> Result<SimpleOkResult, String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return Ok(SimpleOkResult {
+            ok: false,
+            error: Some("URL must start with https:// or http://".into()),
+        });
+    }
+    if app.opener().open_url(trimmed, None::<&str>).is_ok() || open::that(trimmed).is_ok() {
+        Ok(SimpleOkResult {
+            ok: true,
+            error: None,
+        })
+    } else {
+        Ok(SimpleOkResult {
+            ok: false,
+            error: Some(format!("Could not open URL '{trimmed}'")),
+        })
+    }
+}
+
+#[tauri::command]
+pub async fn add_drive_source(
+    url: String,
+    label: String,
+    level_hint: Option<String>,
+    sync_immediately: Option<bool>,
+    runtime: State<'_, AppRuntime>,
+) -> Result<DriveSyncResult, String> {
+    let lvl = level_hint
+        .as_deref()
+        .map(SchoolLevel::from_str_lossy)
+        .unwrap_or(SchoolLevel::Other);
+    let sync = runtime.sync.clone();
+    let do_sync = sync_immediately.unwrap_or(true);
+
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let mut mgr = sync.lock().map_err(|e| e.to_string())?;
+        let rec = match mgr.add_drive_source(&url, &label, lvl) {
+            Ok(r) => r,
+            Err(e) => {
+                let snap = mgr.get_state_snapshot();
+                return Ok::<_, String>(DriveSyncResult {
+                    ok: false,
+                    files_downloaded: 0,
+                    warnings: Vec::new(),
+                    state: snap,
+                    error: Some(e),
+                });
+            }
+        };
+        if !do_sync {
+            let snap = mgr.get_state_snapshot();
+            return Ok(DriveSyncResult {
+                ok: true,
+                files_downloaded: 0,
+                warnings: Vec::new(),
+                state: snap,
+                error: None,
+            });
+        }
+        match mgr.sync_drive_sources(Some(&rec.id)) {
+            Ok((cnt, warnings, snap)) => Ok(DriveSyncResult {
+                ok: true,
+                files_downloaded: cnt,
+                warnings,
+                state: snap,
+                error: None,
+            }),
+            Err(e) => {
+                let snap = mgr.get_state_snapshot();
+                Ok(DriveSyncResult {
+                    ok: false,
+                    files_downloaded: 0,
+                    warnings: Vec::new(),
+                    state: snap,
+                    error: Some(e),
+                })
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    runtime.restart_watcher();
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn sync_drive_sources(
+    source_id: Option<String>,
+    runtime: State<'_, AppRuntime>,
+) -> Result<DriveSyncResult, String> {
+    let sync = runtime.sync.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let mut mgr = sync.lock().map_err(|e| e.to_string())?;
+        match mgr.sync_drive_sources(source_id.as_deref()) {
+            Ok((cnt, warnings, snap)) => Ok::<_, String>(DriveSyncResult {
+                ok: true,
+                files_downloaded: cnt,
+                warnings,
+                state: snap,
+                error: None,
+            }),
+            Err(e) => {
+                let snap = mgr.get_state_snapshot();
+                Ok(DriveSyncResult {
+                    ok: false,
+                    files_downloaded: 0,
+                    warnings: Vec::new(),
+                    state: snap,
+                    error: Some(e),
+                })
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    runtime.restart_watcher();
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn attach_live_drive_folder_dialog(
+    app: AppHandle,
+    runtime: State<'_, AppRuntime>,
+) -> Result<AttachLiveFolderResult, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Attach Local Google Drive Desktop Consolidation Folder")
+        .blocking_pick_folder();
+    let Some(folder) = picked else {
+        let snap = runtime
+            .sync
+            .lock()
+            .map_err(|e| e.to_string())?
+            .get_state_snapshot();
+        return Ok(AttachLiveFolderResult {
+            ok: false,
+            added: 0,
+            state: snap,
+            error: None,
+        });
+    };
+    let path = folder
+        .into_path()
+        .map_err(|e| format!("Invalid folder path: {e}"))?;
+    let sync = runtime.sync.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let mut mgr = sync.lock().map_err(|e| e.to_string())?;
+        match mgr.attach_live_local_folder(&path) {
+            Ok(added) => {
+                let snap = mgr.get_state_snapshot();
+                Ok::<_, String>(AttachLiveFolderResult {
+                    ok: true,
+                    added,
+                    state: snap,
+                    error: None,
+                })
+            }
+            Err(e) => {
+                let snap = mgr.get_state_snapshot();
+                Ok(AttachLiveFolderResult {
+                    ok: false,
+                    added: 0,
+                    state: snap,
+                    error: Some(e),
+                })
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    runtime.restart_watcher();
+    Ok(res)
 }
 
 #[tauri::command]
