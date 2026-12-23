@@ -50,6 +50,7 @@ pub type ProgressCallback = Arc<dyn Fn(&ExportProgressEvent) + Send + Sync>;
 pub struct SyncManager {
     db: SpinsDatabase,
     workbook_cache: HashMap<String, ClassWorkbookData>,
+    last_updated_grades: Vec<String>,
     is_syncing: bool,
     on_state_changed: Option<StateCallback>,
     on_progress: Option<ProgressCallback>,
@@ -64,6 +65,7 @@ impl SyncManager {
         Self {
             db,
             workbook_cache: HashMap::new(),
+            last_updated_grades: Vec::new(),
             is_syncing: false,
             on_state_changed,
             on_progress,
@@ -472,6 +474,16 @@ impl SyncManager {
             }
         }
 
+        self.emit_progress(
+            "sync-scan",
+            0,
+            all_targets.len(),
+            format!(
+                "Checking {} Excel workbook(s) for changes...",
+                all_targets.len()
+            ),
+        );
+
         let mut files_checked = 0usize;
         let mut touched_folders: HashSet<i64> = HashSet::new();
         let mut to_parse: Vec<(i64, SchoolLevel, PathBuf, f64, i64, Option<String>)> = Vec::new();
@@ -524,6 +536,21 @@ impl SyncManager {
         let parse_total = to_parse.len();
         let parse_done = AtomicUsize::new(0);
         let prog_cb = self.on_progress.clone();
+        if parse_total > 0 {
+            self.emit_progress(
+                "sync-parse",
+                0,
+                parse_total,
+                format!("Parsing {parse_total} updated workbook(s) in parallel..."),
+            );
+        } else {
+            self.emit_progress(
+                "sync-parse",
+                files_checked.max(1),
+                files_checked.max(1),
+                format!("All {files_checked} workbook(s) unchanged — data already up to date."),
+            );
+        }
         let parsed_now: Vec<(i64, PathBuf, f64, i64, String, ClassWorkbookData)> = to_parse
             .into_par_iter()
             .filter_map(|(folder_id, level_hint, fp, mtime_ms, size_bytes, hash_opt)| {
@@ -536,10 +563,10 @@ impl SyncManager {
                         .map(|s| s.to_string_lossy().to_string())
                         .unwrap_or_default();
                     f(&ExportProgressEvent {
-                        stage: "sync".to_string(),
+                        stage: "sync-parse".to_string(),
                         current: c,
                         total: parse_total,
-                        message: format!("Parsed {fname} ({c}/{parse_total})..."),
+                        message: format!("Parsed {fname} ({c}/{parse_total})"),
                     });
                 }
                 match res {
@@ -553,6 +580,10 @@ impl SyncManager {
             .collect();
 
         let files_updated = parsed_now.len();
+        self.last_updated_grades = parsed_now
+            .iter()
+            .map(|(_, _, _, _, _, wb)| wb.grade_code.clone())
+            .collect();
         for (_, fp, _, _, _, wb) in &parsed_now {
             self.workbook_cache
                 .insert(fp.to_string_lossy().to_string(), wb.clone());
@@ -639,12 +670,18 @@ impl SyncManager {
             errors_count,
             warnings_count,
             status: "OK".to_string(),
-            summary: summary_text,
+            summary: summary_text.clone(),
         });
 
         self.db
             .set_setting("a5_template_version", A5_TEMPLATE_VERSION);
         self.is_syncing = false;
+        self.emit_progress(
+            "sync-done",
+            total_classes.max(1),
+            total_classes.max(1),
+            summary_text,
+        );
         let snap = self.get_state_snapshot();
         self.emit_state();
         snap
@@ -1111,11 +1148,13 @@ impl SyncManager {
     }
 
     /// Pulls latest Excel/Sheets data from attached Google Drive links into `<OutputDir>/Consolidation/`
-    /// as the primary data source, registers touched folders, and immediately runs `sync_all`.
+    /// as the primary data source (incremental delta sync by default — skips unchanged Drive files!),
+    /// registers touched folders, and immediately runs `sync_all`.
     pub fn sync_drive_sources(
         &mut self,
         only_source_id: Option<&str>,
-    ) -> Result<(usize, Vec<String>, AppStateSnapshot), String> {
+        force_full: bool,
+    ) -> Result<(usize, usize, Vec<String>, AppStateSnapshot), String> {
         let output_dir = self
             .get_output_dir()
             .ok_or_else(|| "Output directory not set".to_string())?;
@@ -1129,35 +1168,80 @@ impl SyncManager {
         if targets.is_empty() {
             return Err("No Google Drive links attached yet.".into());
         }
+        if self.is_syncing {
+            return Err("A sync operation is already in progress.".into());
+        }
 
+        self.is_syncing = true;
+        self.emit_state();
+
+        let mut drive_cache = self.db.get_drive_file_cache();
         let mut total_downloaded = 0usize;
+        let mut total_changed = 0usize;
+        let mut total_unchanged = 0usize;
+        let mut total_skipped = 0usize;
         let mut all_warnings: Vec<String> = Vec::new();
         let mut errors: Vec<String> = Vec::new();
 
+        let prog_cb = self.on_progress.clone();
+        let drive_cb = |stage: &str, current: usize, total: usize, message: String| {
+            if let Some(ref f) = prog_cb {
+                f(&ExportProgressEvent {
+                    stage: stage.to_string(),
+                    current,
+                    total,
+                    message,
+                });
+            }
+        };
+
         for (idx, src) in targets.iter().enumerate() {
             self.emit_progress(
-                "drive-sync",
+                "drive-scan",
                 idx + 1,
                 targets.len(),
-                format!("Pulling latest files from Google Drive: {}...", src.label),
+                format!("Connecting to Google Drive: {}...", src.label),
             );
-            match pull_drive_source_to_consolidation(src, &output_dir) {
+            match pull_drive_source_to_consolidation(
+                src,
+                &output_dir,
+                &mut drive_cache,
+                force_full,
+                Some(&drive_cb),
+            ) {
                 Ok(summary) => {
                     for (dir_path, bucket_lbl, lvl) in &summary.touched_buckets {
                         self.db.upsert_source_folder(dir_path, bucket_lbl, *lvl);
                     }
                     total_downloaded += summary.files_downloaded;
+                    total_changed += summary.files_changed;
+                    total_unchanged += summary.files_unchanged;
+                    total_skipped += summary.files_skipped;
+                    let total_seen = summary.files_downloaded + summary.files_skipped;
                     let status = if summary.warnings.is_empty() {
-                        format!("Synced {} file(s)", summary.files_downloaded)
+                        if summary.files_downloaded == 0 && summary.files_skipped > 0 {
+                            format!("Up to date ({} skipped)", summary.files_skipped)
+                        } else if summary.files_skipped > 0 {
+                            format!(
+                                "{} updated · {} skipped",
+                                summary.files_changed, summary.files_skipped
+                            )
+                        } else {
+                            format!(
+                                "Synced {} file(s) ({} updated)",
+                                summary.files_downloaded, summary.files_changed
+                            )
+                        }
                     } else {
                         format!(
-                            "Synced {} file(s) ({} warning)",
+                            "Synced {} ({} skipped, {} warning)",
                             summary.files_downloaded,
+                            summary.files_skipped,
                             summary.warnings.len()
                         )
                     };
                     self.db
-                        .update_drive_source_status(&src.id, summary.files_downloaded, &status);
+                        .update_drive_source_status(&src.id, total_seen, &status);
                     all_warnings.extend(summary.warnings);
                 }
                 Err(e) => {
@@ -1168,24 +1252,36 @@ impl SyncManager {
             }
         }
 
-        if total_downloaded == 0 && !errors.is_empty() {
+        self.db.save_drive_file_cache(&drive_cache);
+
+        if total_downloaded == 0 && total_skipped == 0 && !errors.is_empty() {
             let err_msg = errors.join(" | ");
             self.db
                 .set_drive_sync_summary(&format!("Drive sync failed: {err_msg}"));
+            self.is_syncing = false;
             self.emit_state();
             return Err(err_msg);
         }
 
-        let summary_txt = format!(
-            "Pulled {total_downloaded} Excel file(s) from {} Google Drive source(s)",
-            targets.len()
-        );
+        let summary_txt = if total_downloaded == 0 && total_skipped > 0 {
+            format!("All {total_skipped} Drive file(s) already up to date (0 downloaded)")
+        } else if total_skipped > 0 {
+            format!(
+                "Delta sync: {total_changed} updated, {total_skipped} skipped ({total_downloaded} downloaded)"
+            )
+        } else {
+            format!(
+                "Pulled {total_downloaded} Excel file(s) ({total_changed} updated, {total_unchanged} unchanged) from {} Google Drive source(s)",
+                targets.len()
+            )
+        };
         self.db.set_drive_sync_summary(&summary_txt);
 
-        // Immediately parse pulled workbooks into SQLite & reports!
-        let snap = self.sync_all("drive-sync", false, Some(false));
+        // Release guard so sync_all runs cleanly and emits parse/data progress
+        self.is_syncing = false;
+        let snap = self.sync_all("drive-sync", force_full, Some(false));
         all_warnings.extend(errors);
-        Ok((total_downloaded, all_warnings, snap))
+        Ok((total_downloaded, total_skipped, all_warnings, snap))
     }
 
     pub fn delete_class(
@@ -1209,6 +1305,7 @@ impl SyncManager {
             &target.class_summary.grade_slug,
         );
         self.db.delete_file_record(&target.file_path);
+        self.db.remove_drive_cache_by_local_path(&target.file_path);
         self.db.remove_grade_promotion(grade_code);
         self.db.reset_class_subject_modes(grade_code);
         self.workbook_cache.remove(&target.file_path);
@@ -1454,6 +1551,7 @@ impl SyncManager {
             auto_pdf_on_sync: self.get_auto_pdf_on_sync(),
             is_syncing: self.is_syncing,
             needs_template_refresh,
+            last_updated_grades: self.last_updated_grades.clone(),
             open_excel_files,
             inferred_school_days,
             detected_academic_year,

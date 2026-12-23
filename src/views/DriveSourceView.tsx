@@ -3,7 +3,7 @@ import type { TauriDesktopBridge } from '../api/tauriBridge';
 import type { ConfirmOptions } from '../components/ConfirmModal';
 import { CloudIcon, ExternalLinkIcon, FolderIcon, RefreshIcon } from '../components/Icons';
 import { syncAllHtmlFiles } from '../reports/jsxReportService';
-import type { AppStateSnapshot, SchoolLevel } from '../shared/types';
+import type { AppStateSnapshot, DriveSyncResult, SchoolLevel } from '../shared/types';
 import { fmtTime } from '../utils/format';
 
 interface DriveSourceViewProps {
@@ -12,6 +12,13 @@ interface DriveSourceViewProps {
   onStateChange: (next: AppStateSnapshot) => void;
   onToast: (msg: string) => void;
   onConfirm: (opts: ConfirmOptions) => Promise<boolean>;
+  onSyncDrive: (sourceId?: string | null, force?: boolean) => Promise<DriveSyncResult | null>;
+  onAttachDriveLink: (
+    url: string,
+    label: string,
+    levelHint: SchoolLevel,
+    syncImmediately: boolean
+  ) => Promise<DriveSyncResult | null>;
 }
 
 const LEVEL_OPTIONS: { value: SchoolLevel; label: string }[] = [
@@ -27,6 +34,8 @@ export function DriveSourceView({
   onStateChange,
   onToast,
   onConfirm,
+  onSyncDrive,
+  onAttachDriveLink,
 }: DriveSourceViewProps) {
   const driveState = state.driveSources ?? {
     sources: [],
@@ -50,25 +59,16 @@ export function DriveSourceView({
       return;
     }
     setAttaching(true);
-    if (syncImmediately) {
-      onToast('Menyimpan link Google Drive & menarik data Consolidation terbaru...');
-    }
     try {
-      const res = await api.addDriveSource(trimmed, labelInput.trim(), levelHint, syncImmediately);
-      onStateChange(res.state);
-      if (res.ok) {
+      const res = await onAttachDriveLink(trimmed, labelInput.trim(), levelHint, syncImmediately);
+      if (res && res.ok) {
         setUrlInput('');
         setLabelInput('');
         setLevelHint('Other');
-        if (syncImmediately && res.state.classes.length > 0) {
-          void syncAllHtmlFiles(api, res.state.assets).catch(() => {});
+        if (!syncImmediately) {
+          onToast('Link Google Drive disimpan. Klik Sync from Drive kapan saja untuk menarik data terbaru.');
         }
-        onToast(
-          syncImmediately
-            ? `Link Google Drive disimpan & berhasil menarik ${res.filesDownloaded} file Excel sebagai sumber utama raport.`
-            : 'Link Google Drive disimpan. Klik Sync from Drive kapan saja untuk menarik data terbaru.'
-        );
-      } else {
+      } else if (res && !res.ok && !syncImmediately) {
         onToast(`Drive error: ${res.error ?? 'Unknown error'}`);
       }
     } catch (err) {
@@ -78,27 +78,11 @@ export function DriveSourceView({
     }
   };
 
-  const handleSyncDrive = async (sourceId?: string) => {
+  const handleSyncDrive = async (sourceId?: string, force = false) => {
     if (sourceId) setSyncingId(sourceId);
     else setSyncingAll(true);
-    onToast('Menarik perubahan terbaru dari Google Drive...');
     try {
-      const res = await api.syncDriveSources(sourceId ?? null);
-      onStateChange(res.state);
-      if (res.ok) {
-        if (res.state.classes.length > 0) {
-          void syncAllHtmlFiles(api, res.state.assets).catch(() => {});
-        }
-        const warnTxt =
-          res.warnings.length > 0 ? ` (${res.warnings.length} catatan: ${res.warnings[0]})` : '';
-        onToast(
-          `Sync Google Drive selesai: ${res.filesDownloaded} file Excel diperbarui -> siap cetak raport!${warnTxt}`
-        );
-      } else {
-        onToast(`Sync Drive gagal: ${res.error ?? 'Unknown error'}`);
-      }
-    } catch (err) {
-      onToast(`Sync Drive gagal: ${String(err)}`);
+      await onSyncDrive(sourceId ?? null, force);
     } finally {
       setSyncingAll(false);
       setSyncingId(null);
@@ -122,12 +106,21 @@ export function DriveSourceView({
         </div>
         <div className="head-actions">
           <button
+            className="btn"
+            disabled={syncingAll || driveState.sources.length === 0}
+            title="Paksa download ulang semua file dari Google Drive tanpa skip cache"
+            onClick={() => void handleSyncDrive(undefined, true)}
+          >
+            <span>Force Full Sync</span>
+          </button>
+          <button
             className="btn primary"
             disabled={syncingAll || driveState.sources.length === 0}
-            onClick={() => void handleSyncDrive()}
+            title="Cek perubahan di Google Drive & hanya download file yang berubah (cepat)"
+            onClick={() => void handleSyncDrive(undefined, false)}
           >
             <RefreshIcon />
-            <span>{syncingAll ? 'Syncing Drive...' : 'Sync All from Drive'}</span>
+            <span>{syncingAll ? 'Syncing Drive...' : 'Sync Changes (Fast)'}</span>
           </button>
         </div>
       </div>

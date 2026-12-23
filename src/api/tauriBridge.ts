@@ -118,8 +118,8 @@ export function createTauriApi(): TauriDesktopBridge {
 
     removeDriveSource: (id: string) => invoke<AppStateSnapshot>('remove_drive_source', { id }),
 
-    syncDriveSources: (sourceId?: string | null) =>
-      invoke<DriveSyncResult>('sync_drive_sources', { sourceId: sourceId ?? null }),
+    syncDriveSources: (sourceId?: string | null, force = false) =>
+      invoke<DriveSyncResult>('sync_drive_sources', { sourceId: sourceId ?? null, force }),
 
     setIncludeDriveOnSync: (enabled: boolean) =>
       invoke<AppStateSnapshot>('set_include_drive_on_sync', { enabled }),

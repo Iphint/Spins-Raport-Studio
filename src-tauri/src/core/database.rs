@@ -2,9 +2,9 @@
 
 use crate::formatters::default_promotion_text;
 use crate::models::{
-    AuditIssue, ClassSummaryDTO, DriveSourceRecord, DriveSourcesStateDTO, GradePromotionConfig,
-    ReportMetaConfig, ReportStyleConfig, ReportStyleStore, ResolvedReportOptions, SchoolLevel,
-    SourceFolderRecord, StoredFileRecord, SyncRunRecord,
+    AuditIssue, ClassSummaryDTO, DriveCachedFile, DriveSourceRecord, DriveSourcesStateDTO,
+    GradePromotionConfig, ReportMetaConfig, ReportStyleConfig, ReportStyleStore,
+    ResolvedReportOptions, SchoolLevel, SourceFolderRecord, StoredFileRecord, SyncRunRecord,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -402,6 +402,32 @@ impl SpinsDatabase {
         self.save_drive_sources_state(&st);
     }
 
+    // --- Incremental Google Drive File Cache (Skip unchanged files on sync) ---
+    pub fn get_drive_file_cache(&self) -> BTreeMap<String, DriveCachedFile> {
+        self.get_setting("drive_file_cache")
+            .and_then(|raw| serde_json::from_str::<BTreeMap<String, DriveCachedFile>>(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_drive_file_cache(&self, cache: &BTreeMap<String, DriveCachedFile>) {
+        if let Ok(json) = serde_json::to_string(cache) {
+            self.set_setting("drive_file_cache", &json);
+        }
+    }
+
+    pub fn clear_drive_file_cache(&self) {
+        self.set_setting("drive_file_cache", "{}");
+    }
+
+    pub fn remove_drive_cache_by_local_path(&self, local_path: &str) {
+        let mut cache = self.get_drive_file_cache();
+        let before = cache.len();
+        cache.retain(|_, v| v.local_path != local_path);
+        if cache.len() != before {
+            self.save_drive_file_cache(&cache);
+        }
+    }
+
     // --- Report Typography & Print Style (Massive Global + Per-Class Overrides) ---
     pub fn get_report_style_store(&self) -> ReportStyleStore {
         self.get_setting("report_style_store")
@@ -517,6 +543,7 @@ impl SpinsDatabase {
         if clear_source_folders {
             let _ = self.conn.execute("DELETE FROM source_folders", []);
             let _ = self.conn.execute("DELETE FROM sync_runs", []);
+            self.clear_drive_file_cache();
         }
         self.reset_report_meta();
     }

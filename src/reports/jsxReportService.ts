@@ -58,13 +58,49 @@ export async function syncClassHtmlFiles(
   return data;
 }
 
+/**
+ * Rebuilds JSX A5 HTML files ONLY for the specified changed grade codes (incremental delta build).
+ * Avoids rewriting hundreds of unchanged student HTML files on every sync.
+ */
+export async function syncSelectedHtmlFiles(
+  api: TauriDesktopBridge,
+  gradeCodes: string[],
+  assets: AppAssetsDTO,
+  onProgress?: (doneClasses: number, totalClasses: number, message: string) => void
+): Promise<number> {
+  if (gradeCodes.length === 0) return 0;
+  const renderer = await loadRenderer();
+  const totalClasses = gradeCodes.length;
+  onProgress?.(0, totalClasses, `Rebuilding A5 HTML for ${totalClasses} changed class(es)...`);
+  let totalFiles = 0;
+  let doneClasses = 0;
+  for (const gc of gradeCodes) {
+    const data = await api.getClassReportData(gc);
+    const entries = buildClassHtmlEntries(renderer, data, assets);
+    if (entries.length > 0) {
+      totalFiles += await api.writeRenderedHtmlFiles(entries);
+    }
+    doneClasses += 1;
+    onProgress?.(
+      doneClasses,
+      totalClasses,
+      `Built report HTML: ${data.gradeDisplay} (${doneClasses}/${totalClasses} changed · ${totalFiles} files)`
+    );
+  }
+  return totalFiles;
+}
+
 /** Writes fresh JSX-rendered HTML files for all synced classes in batched IPC chunks. */
 export async function syncAllHtmlFiles(
   api: TauriDesktopBridge,
-  assets: AppAssetsDTO
+  assets: AppAssetsDTO,
+  onProgress?: (doneClasses: number, totalClasses: number, message: string) => void
 ): Promise<number> {
   const [renderer, all] = await Promise.all([loadRenderer(), api.getAllReportData(null)]);
+  const totalClasses = all.length;
+  onProgress?.(0, totalClasses, `Building A5 HTML reports for ${totalClasses} class(es)...`);
   let totalFiles = 0;
+  let doneClasses = 0;
   const CHUNK_CLASSES = 4;
   for (let i = 0; i < all.length; i += CHUNK_CLASSES) {
     const chunk = all.slice(i, i + CHUNK_CLASSES);
@@ -75,6 +111,13 @@ export async function syncAllHtmlFiles(
     if (batchEntries.length > 0) {
       totalFiles += await api.writeRenderedHtmlFiles(batchEntries);
     }
+    doneClasses += chunk.length;
+    const lastName = chunk[chunk.length - 1]?.gradeDisplay ?? '';
+    onProgress?.(
+      doneClasses,
+      totalClasses,
+      `Built report HTML: ${lastName} (${doneClasses}/${totalClasses} classes · ${totalFiles} files)`
+    );
   }
   return totalFiles;
 }

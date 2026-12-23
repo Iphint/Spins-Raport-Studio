@@ -193,6 +193,8 @@ export interface DriveSourcesStateDTO {
 export interface DriveSyncResult {
   ok: boolean;
   filesDownloaded: number;
+  filesSkipped?: number;
+  updatedGrades?: string[];
   warnings: string[];
   state: AppStateSnapshot;
   error?: string;
@@ -292,6 +294,7 @@ export interface AppStateSnapshot {
   autoPdfOnSync: boolean;
   isSyncing: boolean;
   needsTemplateRefresh: boolean;
+  lastUpdatedGrades?: string[];
   openExcelFiles: string[];
   inferredSchoolDays: number | null;
   detectedAcademicYear: string;
@@ -371,7 +374,7 @@ export interface SpinsDesktopAPI {
     syncImmediately?: boolean
   ) => Promise<DriveSyncResult>;
   removeDriveSource: (id: string) => Promise<AppStateSnapshot>;
-  syncDriveSources: (sourceId?: string | null) => Promise<DriveSyncResult>;
+  syncDriveSources: (sourceId?: string | null, force?: boolean) => Promise<DriveSyncResult>;
   setIncludeDriveOnSync: (enabled: boolean) => Promise<AppStateSnapshot>;
   attachLiveDriveFolderDialog: () => Promise<{
     ok: boolean;

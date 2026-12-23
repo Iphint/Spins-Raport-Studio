@@ -58,6 +58,8 @@ pub struct SimpleOkResult {
 pub struct DriveSyncResult {
     pub ok: bool,
     pub files_downloaded: usize,
+    pub files_skipped: usize,
+    pub updated_grades: Vec<String>,
     pub warnings: Vec<String>,
     pub state: AppStateSnapshot,
     pub error: Option<String>,
@@ -357,6 +359,8 @@ pub async fn add_drive_source(
                 return Ok::<_, String>(DriveSyncResult {
                     ok: false,
                     files_downloaded: 0,
+                    files_skipped: 0,
+                    updated_grades: Vec::new(),
                     warnings: Vec::new(),
                     state: snap,
                     error: Some(e),
@@ -368,24 +372,33 @@ pub async fn add_drive_source(
             return Ok(DriveSyncResult {
                 ok: true,
                 files_downloaded: 0,
+                files_skipped: 0,
+                updated_grades: Vec::new(),
                 warnings: Vec::new(),
                 state: snap,
                 error: None,
             });
         }
-        match mgr.sync_drive_sources(Some(&rec.id)) {
-            Ok((cnt, warnings, snap)) => Ok(DriveSyncResult {
-                ok: true,
-                files_downloaded: cnt,
-                warnings,
-                state: snap,
-                error: None,
-            }),
+        match mgr.sync_drive_sources(Some(&rec.id), false) {
+            Ok((cnt, skipped, warnings, snap)) => {
+                let updated_grades = snap.last_updated_grades.clone();
+                Ok(DriveSyncResult {
+                    ok: true,
+                    files_downloaded: cnt,
+                    files_skipped: skipped,
+                    updated_grades,
+                    warnings,
+                    state: snap,
+                    error: None,
+                })
+            }
             Err(e) => {
                 let snap = mgr.get_state_snapshot();
                 Ok(DriveSyncResult {
                     ok: false,
                     files_downloaded: 0,
+                    files_skipped: 0,
+                    updated_grades: Vec::new(),
                     warnings: Vec::new(),
                     state: snap,
                     error: Some(e),
@@ -403,24 +416,33 @@ pub async fn add_drive_source(
 #[tauri::command]
 pub async fn sync_drive_sources(
     source_id: Option<String>,
+    force: Option<bool>,
     runtime: State<'_, AppRuntime>,
 ) -> Result<DriveSyncResult, String> {
     let sync = runtime.sync.clone();
+    let force_full = force.unwrap_or(false);
     let res = tauri::async_runtime::spawn_blocking(move || {
         let mut mgr = sync.lock().map_err(|e| e.to_string())?;
-        match mgr.sync_drive_sources(source_id.as_deref()) {
-            Ok((cnt, warnings, snap)) => Ok::<_, String>(DriveSyncResult {
-                ok: true,
-                files_downloaded: cnt,
-                warnings,
-                state: snap,
-                error: None,
-            }),
+        match mgr.sync_drive_sources(source_id.as_deref(), force_full) {
+            Ok((cnt, skipped, warnings, snap)) => {
+                let updated_grades = snap.last_updated_grades.clone();
+                Ok::<_, String>(DriveSyncResult {
+                    ok: true,
+                    files_downloaded: cnt,
+                    files_skipped: skipped,
+                    updated_grades,
+                    warnings,
+                    state: snap,
+                    error: None,
+                })
+            }
             Err(e) => {
                 let snap = mgr.get_state_snapshot();
                 Ok(DriveSyncResult {
                     ok: false,
                     files_downloaded: 0,
+                    files_skipped: 0,
+                    updated_grades: Vec::new(),
                     warnings: Vec::new(),
                     state: snap,
                     error: Some(e),

@@ -6,17 +6,26 @@ import { PreviewModal } from './components/PreviewModal';
 import { ResetModal } from './components/ResetModal';
 import { SetupScreen } from './components/SetupScreen';
 import { Sidebar, type ActiveView } from './components/Sidebar';
+import {
+  INITIAL_SYNC_PROGRESS,
+  SyncProgressModal,
+  type SyncLogItem,
+  type SyncProgressState,
+} from './components/SyncProgressModal';
 import { Topbar } from './components/Topbar';
 import {
   exportTargetPdfFromJsx,
   openStudentHtmlFromJsx,
   printAllClassesFromJsx,
   syncAllHtmlFiles,
+  syncSelectedHtmlFiles,
 } from './reports/jsxReportService';
 import type {
   AppStateSnapshot,
   ArchiveInspectDTO,
   ClassReportDataDTO,
+  DriveSyncResult,
+  SchoolLevel,
   StudentSummaryDTO,
 } from './shared/types';
 import { ArchiveView } from './views/ArchiveView';
@@ -58,6 +67,55 @@ export function App() {
   });
   const previewRef = useRef(preview);
   previewRef.current = preview;
+
+  const [syncModal, setSyncModal] = useState<SyncProgressState>(INITIAL_SYNC_PROGRESS);
+  const syncModalRef = useRef(syncModal);
+  syncModalRef.current = syncModal;
+  const syncLogSeqRef = useRef(1);
+
+  const nowTimeLabel = () => {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  };
+
+  const classifyLogKind = (msg: string, stage: string): SyncLogItem['kind'] => {
+    const low = msg.toLowerCase();
+    if (stage === 'error' || low.startsWith('error:')) return 'err';
+    if (low.startsWith('warning')) return 'warn';
+    if (low.startsWith('updated:')) return 'updated';
+    if (low.startsWith('unchanged:')) return 'unchanged';
+    if (low.startsWith('parsed ') || low.startsWith('built ')) return 'parsed';
+    return 'info';
+  };
+
+  const appendSyncProgress = useCallback(
+    (stage: string, current: number, total: number, message: string) => {
+      setSyncModal((cur) => {
+        if (!cur.open || !cur.running) return cur;
+        const nextLog: SyncLogItem = {
+          id: syncLogSeqRef.current++,
+          time: nowTimeLabel(),
+          text: message,
+          kind: classifyLogKind(message, stage),
+        };
+        const logs = [...cur.logs, nextLog].slice(-150);
+        const downloaded =
+          stage === 'drive-download' && current > cur.filesDownloaded
+            ? current
+            : cur.filesDownloaded;
+        return {
+          ...cur,
+          stage,
+          current,
+          total,
+          message,
+          filesDownloaded: downloaded,
+          logs,
+        };
+      });
+    },
+    []
+  );
 
   const showToast = useCallback((msg: string) => setToast(msg), []);
 
@@ -138,7 +196,13 @@ export function App() {
       }
     });
 
-    const unlistenProgress = api.onProgress((ev) => setToast(ev.message));
+    const unlistenProgress = api.onProgress((ev) => {
+      if (syncModalRef.current.open && syncModalRef.current.running) {
+        appendSyncProgress(ev.stage, ev.current, ev.total, ev.message);
+      } else {
+        setToast(ev.message);
+      }
+    });
 
     api.onNativeDrop(async (paths) => {
       if (!paths.length) return;
@@ -161,7 +225,202 @@ export function App() {
       unlistenState();
       unlistenProgress();
     };
-  }, [api, applyState]);
+  }, [api, applyState, appendSyncProgress]);
+
+  const runSyncWithModal = useCallback(
+    async <
+      T extends {
+        ok: boolean;
+        filesDownloaded?: number;
+        filesSkipped?: number;
+        updatedGrades?: string[];
+        warnings?: string[];
+        error?: string;
+        state: AppStateSnapshot;
+      },
+    >(
+      mode: 'drive' | 'local',
+      title: string,
+      initialMessage: string,
+      runner: () => Promise<T>,
+      forceAllHtml = false
+    ): Promise<T | null> => {
+      const startedAt = Date.now();
+      setSyncModal({
+        ...INITIAL_SYNC_PROGRESS,
+        open: true,
+        minimized: false,
+        mode,
+        title,
+        running: true,
+        stage: mode === 'drive' ? 'drive-scan' : 'sync-scan',
+        message: initialMessage,
+        startedAt,
+        totalClasses: state?.auditTotals.totalClasses ?? 0,
+        totalStudents: state?.auditTotals.totalStudents ?? 0,
+        logs: [
+          {
+            id: syncLogSeqRef.current++,
+            time: nowTimeLabel(),
+            text: initialMessage,
+            kind: 'info',
+          },
+        ],
+      });
+
+      try {
+        const res = await runner();
+        applyState(res.state);
+        const mergedAssets =
+          res.state.assets && res.state.assets.logoSealDataUri
+            ? res.state.assets
+            : state?.assets ?? res.state.assets;
+
+        const totalClasses = res.state.auditTotals.totalClasses;
+        const totalStudents = res.state.auditTotals.totalStudents;
+        const updatedGrades = res.updatedGrades ?? res.state.lastUpdatedGrades ?? [];
+
+        let htmlBuilt = 0;
+        if (res.ok && totalClasses > 0 && mergedAssets?.logoSealDataUri) {
+          if (forceAllHtml || updatedGrades.length >= totalClasses) {
+            htmlBuilt = await syncAllHtmlFiles(api, mergedAssets, (done, total, msg) => {
+              appendSyncProgress('html-build', done, total, msg);
+            });
+          } else if (updatedGrades.length > 0) {
+            htmlBuilt = await syncSelectedHtmlFiles(
+              api,
+              updatedGrades,
+              mergedAssets,
+              (done, total, msg) => {
+                appendSyncProgress('html-build', done, total, msg);
+              }
+            );
+          } else {
+            appendSyncProgress(
+              'html-build',
+              1,
+              1,
+              'Tidak ada file yang berubah — skip rebuild HTML (semua raport sudah up to date).'
+            );
+          }
+        }
+
+        const filesDownloaded = res.filesDownloaded ?? 0;
+        const filesSkipped = res.filesSkipped ?? 0;
+        const warnings = res.warnings ?? [];
+
+        setSyncModal((cur) => ({
+          ...cur,
+          running: false,
+          stage: res.ok ? 'done' : 'error',
+          finishedAt: Date.now(),
+          filesDownloaded,
+          filesSkipped,
+          totalClasses,
+          totalStudents,
+          htmlFilesBuilt: htmlBuilt,
+          warnings,
+          error: res.ok ? null : res.error ?? 'Unknown sync error',
+          message: res.ok
+            ? mode === 'drive'
+              ? filesDownloaded === 0 && filesSkipped > 0
+                ? `Semua ${filesSkipped} file Google Drive sudah up to date (0 di-download — sync instan!).`
+                : `Sync Drive selesai — ${filesDownloaded} di-download, ${filesSkipped} unchanged (skip) · ${updatedGrades.length} kelas diperbarui.`
+              : updatedGrades.length === 0
+                ? `Semua ${totalClasses} kelas sudah up to date (tidak ada perubahan).`
+                : `Sync selesai — ${updatedGrades.length}/${totalClasses} kelas diperbarui · ${totalStudents} siswa siap cetak.`
+            : `Sync gagal: ${res.error ?? 'Unknown error'}`,
+          logs: [
+            ...cur.logs,
+            {
+              id: syncLogSeqRef.current++,
+              time: nowTimeLabel(),
+              text: res.ok
+                ? `Completed: ${updatedGrades.length} class(es) updated, ${filesSkipped} Drive file(s) skipped${
+                    htmlBuilt > 0 ? `, ${htmlBuilt} HTML files rebuilt` : ''
+                  }.`
+                : `Error: ${res.error ?? 'Unknown error'}`,
+              kind: (res.ok ? 'parsed' : 'err') as SyncLogItem['kind'],
+            },
+          ].slice(-150),
+        }));
+        return res;
+      } catch (err) {
+        const msg = String(err);
+        setSyncModal((cur) => ({
+          ...cur,
+          running: false,
+          stage: 'error',
+          finishedAt: Date.now(),
+          error: msg,
+          message: `Sync gagal: ${msg}`,
+          logs: [
+            ...cur.logs,
+            {
+              id: syncLogSeqRef.current++,
+              time: nowTimeLabel(),
+              text: `Error: ${msg}`,
+              kind: 'err' as const,
+            },
+          ].slice(-150),
+        }));
+        return null;
+      }
+    },
+    [api, applyState, appendSyncProgress, state]
+  );
+
+  const handleDriveSyncWithModal = useCallback(
+    async (sourceId?: string | null, force = false): Promise<DriveSyncResult | null> => {
+      return runSyncWithModal(
+        'drive',
+        force ? 'Force Full Sync from Google Drive' : 'Sync Changes from Google Drive',
+        force
+          ? 'Menarik ulang semua file Consolidation dari Google Drive...'
+          : 'Memeriksa perubahan terbaru di Google Drive (skip file yang tidak berubah)...',
+        () => api.syncDriveSources(sourceId ?? null, force),
+        force
+      );
+    },
+    [api, runSyncWithModal]
+  );
+
+  const handleAttachDriveLinkWithModal = useCallback(
+    async (
+      url: string,
+      label: string,
+      levelHint: SchoolLevel,
+      syncImmediately: boolean
+    ): Promise<DriveSyncResult | null> => {
+      if (!syncImmediately) {
+        const res = await api.addDriveSource(url, label, levelHint, false);
+        applyState(res.state);
+        return res;
+      }
+      return runSyncWithModal(
+        'drive',
+        'Attach & Sync Google Drive Source',
+        'Menyimpan link Google Drive & menarik data Consolidation terbaru...',
+        () => api.addDriveSource(url, label, levelHint, true)
+      );
+    },
+    [api, applyState, runSyncWithModal]
+  );
+
+  const handleLocalSyncWithModal = useCallback(
+    async (force = false) => {
+      await runSyncWithModal(
+        'local',
+        'Sync Local Consolidation Data',
+        'Memeriksa perubahan file Excel di folder Consolidation/...',
+        async () => {
+          const next = await api.syncNow({ force });
+          return { ok: true, state: next };
+        }
+      );
+    },
+    [api, runSyncWithModal]
+  );
 
   const handleAddFolder = useCallback(async () => {
     const res = await api.addSourceFolderDialog();
@@ -293,27 +552,10 @@ export function App() {
             state.driveSources?.includeDriveOnSync &&
             (state.driveSources?.sources?.length ?? 0) > 0;
           if (hasDrive) {
-            showToast('Pulling latest Consolidation updates from Google Drive...');
-            const drv = await api.syncDriveSources(null);
-            applyState(drv.state);
-            if (drv.state.classes.length > 0) {
-              void syncAllHtmlFiles(api, drv.state.assets).catch(() => {});
-            }
-            showToast(
-              drv.ok
-                ? `Synced ${drv.filesDownloaded} file(s) from Google Drive · ${drv.state.auditTotals.totalClasses} classes ready.`
-                : `Drive sync warning: ${drv.error ?? 'Fallback to local sync'}`
-            );
+            await handleDriveSyncWithModal(null);
             return;
           }
-          showToast('Checking managed Consolidation folders for updates...');
-          const next = await api.syncNow({ force: false });
-          applyState(next);
-          if (next.classes.length > 0) {
-            void syncAllHtmlFiles(api, next.assets).catch(() => {});
-          }
-          const last = next.syncRuns[0];
-          if (last) showToast(last.summary);
+          await handleLocalSyncWithModal(false);
         }}
         onOpenOutput={async () => {
           if (!state.outputDir) return;
@@ -393,6 +635,8 @@ export function App() {
               onStateChange={applyState}
               onToast={showToast}
               onConfirm={confirmAction}
+              onSyncDrive={handleDriveSyncWithModal}
+              onAttachDriveLink={handleAttachDriveLinkWithModal}
             />
           )}
 
@@ -477,6 +721,13 @@ export function App() {
       <ConfirmModal
         options={confirmState?.options ?? null}
         onResolve={handleConfirmResolve}
+      />
+
+      <SyncProgressModal
+        sync={syncModal}
+        onMinimize={() => setSyncModal((cur) => ({ ...cur, minimized: true }))}
+        onRestore={() => setSyncModal((cur) => ({ ...cur, minimized: false }))}
+        onClose={() => setSyncModal(INITIAL_SYNC_PROGRESS)}
       />
     </div>
   );

@@ -13,16 +13,20 @@
 //! `<OutputDir>/Consolidation/<Bucket>/` so they become the primary live data source for report generation.
 
 use crate::formatters::{detect_level_from_filename, detect_level_from_folder, safe_filename};
-use crate::models::{DriveSourceRecord, SchoolLevel};
+use crate::models::{DriveCachedFile, DriveSourceRecord, SchoolLevel};
 use crate::services::workspace_files::canonical_bucket_name;
+use chrono::{DateTime, Utc};
 use rayon::prelude::*;
 use regex::Regex;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+
+pub type DriveProgressCb<'a> = &'a (dyn Fn(&str, usize, usize, String) + Sync);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParsedDriveUrl {
@@ -34,6 +38,9 @@ pub enum ParsedDriveUrl {
 #[derive(Debug, Clone)]
 pub struct DrivePullSummary {
     pub files_downloaded: usize,
+    pub files_changed: usize,
+    pub files_unchanged: usize,
+    pub files_skipped: usize,
     pub touched_buckets: Vec<(PathBuf, String, SchoolLevel)>,
     pub warnings: Vec<String>,
 }
@@ -197,12 +204,31 @@ fn decode_html_entities(s: &str) -> String {
 
 #[derive(Debug, Clone)]
 enum FolderEntry {
-    Subfolder { id: String, name: String },
-    Spreadsheet { id: String, name: String },
-    File { id: String, name: String },
+    Subfolder {
+        id: String,
+        name: String,
+    },
+    Spreadsheet {
+        id: String,
+        name: String,
+        last_modified: String,
+    },
+    File {
+        id: String,
+        name: String,
+        last_modified: String,
+    },
 }
 
-/// Parses Google Drive's public `embeddedfolderview?id=<FOLDER_ID>` HTML to list child folders & files.
+fn normalize_modified_str(raw: &str) -> String {
+    decode_html_entities(raw)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Parses Google Drive's public `embeddedfolderview?id=<FOLDER_ID>` HTML to list child folders,
+/// files, and each item's `flip-entry-last-modified` fingerprint for incremental delta sync.
 fn parse_embedded_folder_html(html: &str) -> Vec<FolderEntry> {
     static ENTRY_RE: OnceLock<Regex> = OnceLock::new();
     let re = ENTRY_RE.get_or_init(|| {
@@ -211,16 +237,40 @@ fn parse_embedded_folder_html(html: &str) -> Vec<FolderEntry> {
         )
         .unwrap()
     });
+    static MOD_RE: OnceLock<Regex> = OnceLock::new();
+    let mod_re = MOD_RE.get_or_init(|| {
+        Regex::new(r#"(?is)flip-entry-last-modified[^>]*>\s*(?:<div[^>]*>)?\s*([^<]+?)\s*(?:</div>)?\s*</div>"#)
+            .unwrap()
+    });
 
     let mut out = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
+    let matches: Vec<_> = re.captures_iter(html).collect();
 
-    for cap in re.captures_iter(html) {
+    for (idx, cap) in matches.iter().enumerate() {
+        let full_m = cap.get(0).unwrap();
         let href = decode_html_entities(&cap[1]);
         let title = decode_html_entities(cap[2].trim());
         if title.is_empty() || title.starts_with("~$") {
             continue;
         }
+        // Look between the end of this entry's title and the start of the next entry for last-modified
+        let tail_start = full_m.end();
+        let next_start = matches
+            .get(idx + 1)
+            .and_then(|c| c.get(0))
+            .map(|m| m.start())
+            .unwrap_or(html.len());
+        let tail_end = next_start.min(tail_start.saturating_add(450));
+        let last_modified = if tail_start < tail_end {
+            mod_re
+                .captures(&html[tail_start..tail_end])
+                .map(|mc| normalize_modified_str(&mc[1]))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+
         if let Ok(parsed) = parse_google_drive_url(&href) {
             match parsed {
                 ParsedDriveUrl::Folder(id) => {
@@ -230,12 +280,20 @@ fn parse_embedded_folder_html(html: &str) -> Vec<FolderEntry> {
                 }
                 ParsedDriveUrl::Spreadsheet(id) => {
                     if seen.insert(format!("sheet:{id}")) {
-                        out.push(FolderEntry::Spreadsheet { id, name: title });
+                        out.push(FolderEntry::Spreadsheet {
+                            id,
+                            name: title,
+                            last_modified,
+                        });
                     }
                 }
                 ParsedDriveUrl::File(id) => {
                     if seen.insert(format!("file:{id}")) {
-                        out.push(FolderEntry::File { id, name: title });
+                        out.push(FolderEntry::File {
+                            id,
+                            name: title,
+                            last_modified,
+                        });
                     }
                 }
             }
@@ -346,8 +404,52 @@ struct DownloadTask {
     is_sheet: bool,
     id: String,
     name: String,
+    last_modified: String,
     folder_hint: Option<String>,
     source_level_hint: SchoolLevel,
+}
+
+/// Determines whether a Drive file can be safely skipped without downloading.
+/// Skips when `last_modified` + `name` match the SQLite cache AND the local `.xlsx` file still exists.
+/// For same-minute edits today (`last_modified` contains `:`, e.g. `8:54 pm`), re-checks if synced < 90s ago
+/// so rapid edits within the same clock minute are never missed.
+fn can_skip_cached_file(
+    task: &DownloadTask,
+    cache: &BTreeMap<String, DriveCachedFile>,
+    force_full: bool,
+) -> Option<DriveCachedFile> {
+    if force_full || task.last_modified.is_empty() {
+        return None;
+    }
+    let cached = cache.get(&task.id)?;
+    if cached.last_modified != task.last_modified || cached.name != task.name {
+        return None;
+    }
+    if cached.local_path.is_empty() || !Path::new(&cached.local_path).is_file() {
+        return None;
+    }
+    if task.last_modified.contains(':') {
+        if let Ok(prev_ts) = DateTime::parse_from_rfc3339(&cached.synced_at) {
+            let age_secs = Utc::now()
+                .signed_duration_since(prev_ts.with_timezone(&Utc))
+                .num_seconds();
+            if age_secs >= 0 && age_secs < 90 {
+                return None;
+            }
+        }
+    }
+    Some(cached.clone())
+}
+
+fn write_if_changed(dest_file: &Path, bytes: &[u8]) -> Result<bool, String> {
+    if let Ok(existing) = fs::read(dest_file) {
+        if existing.as_slice() == bytes {
+            return Ok(false);
+        }
+    }
+    fs::write(dest_file, bytes)
+        .map_err(|e| format!("Failed writing '{}': {e}", dest_file.display()))?;
+    Ok(true)
 }
 
 fn collect_folder_tasks_recursive(
@@ -359,9 +461,20 @@ fn collect_folder_tasks_recursive(
     visited_folders: &mut HashSet<String>,
     tasks: &mut Vec<DownloadTask>,
     warnings: &mut Vec<String>,
+    on_progress: Option<DriveProgressCb<'_>>,
 ) -> Result<(), String> {
     if depth > 3 || !visited_folders.insert(folder_id.to_string()) {
         return Ok(());
+    }
+
+    if let Some(cb) = on_progress {
+        let label = folder_name_hint.unwrap_or("Google Drive Folder");
+        cb(
+            "drive-scan",
+            visited_folders.len(),
+            0,
+            format!("Scanning folder: {label}..."),
+        );
     }
 
     let embed_url = format!("https://drive.google.com/embeddedfolderview?id={folder_id}#list");
@@ -375,35 +488,36 @@ fn collect_folder_tasks_recursive(
         );
     }
 
+    let mut child_subfolders: Vec<(String, String)> = Vec::new();
     for entry in entries {
         match entry {
             FolderEntry::Subfolder { id, name } => {
                 if should_skip_drive_subfolder(&name) {
                     continue;
                 }
-                if let Err(e) = collect_folder_tasks_recursive(
-                    agent,
-                    &id,
-                    Some(&name),
-                    source_level_hint,
-                    depth + 1,
-                    visited_folders,
-                    tasks,
-                    warnings,
-                ) {
-                    warnings.push(format!("Folder '{name}': {e}"));
+                if visited_folders.insert(id.clone()) {
+                    child_subfolders.push((id, name));
                 }
             }
-            FolderEntry::Spreadsheet { id, name } => {
+            FolderEntry::Spreadsheet {
+                id,
+                name,
+                last_modified,
+            } => {
                 tasks.push(DownloadTask {
                     is_sheet: true,
                     id,
                     name,
+                    last_modified,
                     folder_hint: folder_name_hint.map(|s| s.to_string()),
                     source_level_hint,
                 });
             }
-            FolderEntry::File { id, name } => {
+            FolderEntry::File {
+                id,
+                name,
+                last_modified,
+            } => {
                 let low = name.to_lowercase();
                 if !low.ends_with(".xlsx")
                     && !low.contains("consolidation")
@@ -416,9 +530,116 @@ fn collect_folder_tasks_recursive(
                     is_sheet: false,
                     id,
                     name,
+                    last_modified,
                     folder_hint: folder_name_hint.map(|s| s.to_string()),
                     source_level_hint,
                 });
+            }
+        }
+    }
+
+    // Scan child subfolders in parallel (e.g. Primary + Lower + Higher simultaneously -> ~3x faster!)
+    if !child_subfolders.is_empty() && depth < 3 {
+        let sub_pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4.min(child_subfolders.len()).max(1))
+            .build()
+            .map_err(|e| format!("Failed creating Drive scan pool: {e}"))?;
+        let scan_counter = AtomicUsize::new(visited_folders.len());
+        let sub_results: Vec<Result<(Vec<DownloadTask>, Vec<String>, Vec<(String, String)>), String>> =
+            sub_pool.install(|| {
+                child_subfolders
+                    .par_iter()
+                    .map(|(sub_id, sub_name)| {
+                        let idx = scan_counter.fetch_add(1, Ordering::Relaxed) + 1;
+                        if let Some(cb) = on_progress {
+                            cb(
+                                "drive-scan",
+                                idx,
+                                0,
+                                format!("Scanning folder: {sub_name}..."),
+                            );
+                        }
+                        let sub_url = format!(
+                            "https://drive.google.com/embeddedfolderview?id={sub_id}#list"
+                        );
+                        let sub_html = fetch_text(agent, &sub_url)
+                            .map_err(|e| format!("Folder '{sub_name}': {e}"))?;
+                        let sub_entries = parse_embedded_folder_html(&sub_html);
+                        let mut local_tasks = Vec::new();
+                        let mut nested_dirs = Vec::new();
+                        for se in sub_entries {
+                            match se {
+                                FolderEntry::Subfolder { id, name } => {
+                                    if !should_skip_drive_subfolder(&name) {
+                                        nested_dirs.push((id, name));
+                                    }
+                                }
+                                FolderEntry::Spreadsheet {
+                                    id,
+                                    name,
+                                    last_modified,
+                                } => {
+                                    local_tasks.push(DownloadTask {
+                                        is_sheet: true,
+                                        id,
+                                        name,
+                                        last_modified,
+                                        folder_hint: Some(sub_name.clone()),
+                                        source_level_hint,
+                                    });
+                                }
+                                FolderEntry::File {
+                                    id,
+                                    name,
+                                    last_modified,
+                                } => {
+                                    let low = name.to_lowercase();
+                                    if low.ends_with(".xlsx")
+                                        || low.contains("consolidation")
+                                        || low.contains("cons.")
+                                        || low.contains("grade")
+                                    {
+                                        local_tasks.push(DownloadTask {
+                                            is_sheet: false,
+                                            id,
+                                            name,
+                                            last_modified,
+                                            folder_hint: Some(sub_name.clone()),
+                                            source_level_hint,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        Ok((local_tasks, Vec::new(), nested_dirs))
+                    })
+                    .collect()
+            });
+
+        let mut deeper: Vec<(String, String)> = Vec::new();
+        for res in sub_results {
+            match res {
+                Ok((lt, lw, nd)) => {
+                    tasks.extend(lt);
+                    warnings.extend(lw);
+                    deeper.extend(nd);
+                }
+                Err(e) => warnings.push(e),
+            }
+        }
+        for (nid, nname) in deeper {
+            if let Err(e) = collect_folder_tasks_recursive(
+                agent,
+                &nid,
+                Some(&nname),
+                source_level_hint,
+                depth + 2,
+                visited_folders,
+                tasks,
+                warnings,
+                on_progress,
+            ) {
+                warnings.push(format!("Folder '{nname}': {e}"));
             }
         }
     }
@@ -431,10 +652,13 @@ fn pull_folder_recursive(
     folder_name_hint: Option<&str>,
     source_level_hint: SchoolLevel,
     output_dir: &Path,
+    cache: &mut BTreeMap<String, DriveCachedFile>,
+    force_full: bool,
     visited_folders: &mut HashSet<String>,
     touched: &mut HashSet<(PathBuf, String, SchoolLevel)>,
     warnings: &mut Vec<String>,
-) -> Result<usize, String> {
+    on_progress: Option<DriveProgressCb<'_>>,
+) -> Result<(usize, usize, usize, usize), String> {
     let mut tasks: Vec<DownloadTask> = Vec::new();
     collect_folder_tasks_recursive(
         agent,
@@ -445,64 +669,160 @@ fn pull_folder_recursive(
         visited_folders,
         &mut tasks,
         warnings,
+        on_progress,
     )?;
 
     if tasks.is_empty() {
         return Err("No Consolidation Excel / Google Sheets files found inside this Drive folder.".into());
     }
 
-    // Download workbooks concurrently (4 parallel threads -> ~4x faster sync for 26 classes!)
+    let total_discovered = tasks.len();
+    let mut to_download: Vec<DownloadTask> = Vec::new();
+    let mut skipped_count = 0usize;
+
+    for task in tasks {
+        if let Some(cached) = can_skip_cached_file(&task, cache, force_full) {
+            let dest_dir = Path::new(&cached.local_path)
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| output_dir.join("Consolidation").join(&cached.bucket));
+            touched.insert((dest_dir, cached.bucket, cached.level));
+            skipped_count += 1;
+        } else {
+            to_download.push(task);
+        }
+    }
+
+    if to_download.is_empty() {
+        if let Some(cb) = on_progress {
+            cb(
+                "drive-download",
+                total_discovered,
+                total_discovered,
+                format!(
+                    "All {total_discovered} Drive file(s) unchanged (skipped download — instant sync!)"
+                ),
+            );
+        }
+        return Ok((0, 0, 0, skipped_count));
+    }
+
+    let dl_total = to_download.len();
+    let workers = 6.min(dl_total).max(1);
+    if let Some(cb) = on_progress {
+        let msg = if skipped_count > 0 {
+            format!(
+                "Found {total_discovered} files: {skipped_count} unchanged (skipped), downloading {dl_total} updated..."
+            )
+        } else {
+            format!(
+                "Found {dl_total} Consolidation file(s). Downloading ({workers} parallel)..."
+            )
+        };
+        cb("drive-download", 0, dl_total, msg);
+    }
+
+    // Download only changed/new workbooks concurrently sharing the pooled TLS HTTP agent
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(4.min(tasks.len()))
+        .num_threads(workers)
         .build()
         .map_err(|e| format!("Failed creating Drive download pool: {e}"))?;
 
-    let results: Vec<Result<(PathBuf, String, SchoolLevel), String>> = pool.install(|| {
-        tasks
-            .par_iter()
-            .map(|task| {
-                let local_agent = http_agent()?;
-                let (bytes, fname) = download_spreadsheet_or_file(
-                    &local_agent,
-                    task.is_sheet,
-                    &task.id,
-                    Some(&task.name),
-                )
-                .map_err(|e| format!("'{}': {e}", task.name))?;
-                let (bucket, lvl) = resolve_target_bucket(
-                    task.folder_hint.as_deref(),
-                    &fname,
-                    task.source_level_hint,
-                );
-                let dest_dir = output_dir.join("Consolidation").join(&bucket);
-                fs::create_dir_all(&dest_dir)
-                    .map_err(|e| format!("Failed creating '{}': {e}", dest_dir.display()))?;
-                let dest_file = dest_dir.join(&fname);
-                fs::write(&dest_file, &bytes)
-                    .map_err(|e| format!("Failed writing '{}': {e}", dest_file.display()))?;
-                Ok((dest_dir, bucket, lvl))
-            })
-            .collect()
-    });
+    let done_counter = AtomicUsize::new(0);
+    let results: Vec<Result<(PathBuf, String, SchoolLevel, bool, DriveCachedFile), String>> =
+        pool.install(|| {
+            to_download
+                .par_iter()
+                .map(|task| {
+                    let res = (|| -> Result<(PathBuf, String, SchoolLevel, bool, String, DriveCachedFile), String> {
+                        let (bytes, fname) = download_spreadsheet_or_file(
+                            agent,
+                            task.is_sheet,
+                            &task.id,
+                            Some(&task.name),
+                        )
+                        .map_err(|e| format!("'{}': {e}", task.name))?;
+                        let (bucket, lvl) = resolve_target_bucket(
+                            task.folder_hint.as_deref(),
+                            &fname,
+                            task.source_level_hint,
+                        );
+                        let dest_dir = output_dir.join("Consolidation").join(&bucket);
+                        fs::create_dir_all(&dest_dir)
+                            .map_err(|e| format!("Failed creating '{}': {e}", dest_dir.display()))?;
+                        let dest_file = dest_dir.join(&fname);
+                        let changed = write_if_changed(&dest_file, &bytes)?;
+                        let cached_rec = DriveCachedFile {
+                            drive_id: task.id.clone(),
+                            name: task.name.clone(),
+                            last_modified: task.last_modified.clone(),
+                            local_path: dest_file.to_string_lossy().to_string(),
+                            bucket: bucket.clone(),
+                            level: lvl,
+                            synced_at: Utc::now().to_rfc3339(),
+                        };
+                        Ok((dest_dir, bucket, lvl, changed, fname, cached_rec))
+                    })();
+
+                    let done = done_counter.fetch_add(1, Ordering::Relaxed) + 1;
+                    match res {
+                        Ok((dest_dir, bucket, lvl, changed, fname, cached_rec)) => {
+                            if let Some(cb) = on_progress {
+                                let tag = if changed { "Updated" } else { "Unchanged" };
+                                cb(
+                                    "drive-download",
+                                    done,
+                                    dl_total,
+                                    format!("{tag}: {fname} ({done}/{dl_total})"),
+                                );
+                            }
+                            Ok((dest_dir, bucket, lvl, changed, cached_rec))
+                        }
+                        Err(e) => {
+                            if let Some(cb) = on_progress {
+                                cb(
+                                    "drive-download",
+                                    done,
+                                    dl_total,
+                                    format!("Warning on {} ({done}/{dl_total})", task.name),
+                                );
+                            }
+                            Err(e)
+                        }
+                    }
+                })
+                .collect()
+        });
 
     let mut count = 0usize;
+    let mut changed_count = 0usize;
+    let mut unchanged_count = 0usize;
     for res in results {
         match res {
-            Ok(bucket_info) => {
-                touched.insert(bucket_info);
+            Ok((dest_dir, bucket, lvl, changed, cached_rec)) => {
+                touched.insert((dest_dir, bucket, lvl));
+                cache.insert(cached_rec.drive_id.clone(), cached_rec);
                 count += 1;
+                if changed {
+                    changed_count += 1;
+                } else {
+                    unchanged_count += 1;
+                }
             }
             Err(e) => warnings.push(e),
         }
     }
-    Ok(count)
+    Ok((count, changed_count, unchanged_count, skipped_count))
 }
 
 /// Pulls latest `.xlsx` consolidation workbooks from a single attached `DriveSourceRecord`
-/// directly into `<OutputDir>/Consolidation/<Bucket>/`.
+/// directly into `<OutputDir>/Consolidation/<Bucket>/` (incremental delta sync using Drive metadata cache).
 pub fn pull_drive_source_to_consolidation(
     source: &DriveSourceRecord,
     output_dir: &Path,
+    cache: &mut BTreeMap<String, DriveCachedFile>,
+    force_full: bool,
+    on_progress: Option<DriveProgressCb<'_>>,
 ) -> Result<DrivePullSummary, String> {
     let parsed = parse_google_drive_url(&source.url)?;
     let agent = http_agent()?;
@@ -510,7 +830,7 @@ pub fn pull_drive_source_to_consolidation(
     let mut warnings: Vec<String> = Vec::new();
     let mut visited: HashSet<String> = HashSet::new();
 
-    let files_downloaded = match parsed {
+    let (files_downloaded, files_changed, files_unchanged, files_skipped) = match parsed {
         ParsedDriveUrl::Folder(folder_id) => pull_folder_recursive(
             &agent,
             &folder_id,
@@ -521,11 +841,22 @@ pub fn pull_drive_source_to_consolidation(
             },
             source.level_hint,
             output_dir,
+            cache,
+            force_full,
             &mut visited,
             &mut touched,
             &mut warnings,
+            on_progress,
         )?,
         ParsedDriveUrl::Spreadsheet(sheet_id) => {
+            if let Some(cb) = on_progress {
+                cb(
+                    "drive-download",
+                    0,
+                    1,
+                    format!("Downloading Google Sheet: {}...", source.label),
+                );
+            }
             let hint = if source.label.trim().is_empty() {
                 None
             } else {
@@ -541,12 +872,23 @@ pub fn pull_drive_source_to_consolidation(
             let dest_dir = output_dir.join("Consolidation").join(&bucket);
             fs::create_dir_all(&dest_dir)
                 .map_err(|e| format!("Failed creating '{}': {e}", dest_dir.display()))?;
-            fs::write(dest_dir.join(&safe_f), &bytes)
-                .map_err(|e| format!("Failed saving '{}': {e}", safe_f))?;
+            let changed = write_if_changed(&dest_dir.join(&safe_f), &bytes)?;
             touched.insert((dest_dir, bucket, lvl));
-            1
+            if let Some(cb) = on_progress {
+                let tag = if changed { "Updated" } else { "Unchanged" };
+                cb("drive-download", 1, 1, format!("{tag}: {safe_f} (1/1)"));
+            }
+            (1, usize::from(changed), usize::from(!changed), 0)
         }
         ParsedDriveUrl::File(file_id) => {
+            if let Some(cb) = on_progress {
+                cb(
+                    "drive-download",
+                    0,
+                    1,
+                    format!("Downloading Excel file: {}...", source.label),
+                );
+            }
             let hint = if source.label.trim().is_empty() {
                 None
             } else {
@@ -557,15 +899,21 @@ pub fn pull_drive_source_to_consolidation(
             let dest_dir = output_dir.join("Consolidation").join(&bucket);
             fs::create_dir_all(&dest_dir)
                 .map_err(|e| format!("Failed creating '{}': {e}", dest_dir.display()))?;
-            fs::write(dest_dir.join(&fname), &bytes)
-                .map_err(|e| format!("Failed saving '{}': {e}", fname))?;
+            let changed = write_if_changed(&dest_dir.join(&fname), &bytes)?;
             touched.insert((dest_dir, bucket, lvl));
-            1
+            if let Some(cb) = on_progress {
+                let tag = if changed { "Updated" } else { "Unchanged" };
+                cb("drive-download", 1, 1, format!("{tag}: {fname} (1/1)"));
+            }
+            (1, usize::from(changed), usize::from(!changed), 0)
         }
     };
 
     Ok(DrivePullSummary {
         files_downloaded,
+        files_changed,
+        files_unchanged,
+        files_skipped,
         touched_buckets: touched.into_iter().collect(),
         warnings,
     })
@@ -608,19 +956,34 @@ mod tests {
           <a href="https://drive.google.com/drive/folders/1PrimarySubFolderID">
             <div class="flip-entry-title">Primary Consolidation</div>
           </a>
+          <div class="flip-entry-last-modified"><div>Sep 9</div></div>
         </div>
         <div class="flip-entry">
           <a href="https://docs.google.com/spreadsheets/d/1Grade7PSheetID123/edit">
             <div class="flip-entry-title">Grade 7P Consolidation</div>
           </a>
+          <div class="flip-entry-last-modified"><div>Dec 10</div></div>
         </div>
         <div class="flip-entry">
           <a href="https://drive.google.com/file/d/1Grade8PFileID456/view">
             <div class="flip-entry-title">Grade 8P Consolidation.xlsx</div>
           </a>
+          <div class="flip-entry-last-modified"><div>8:54&#8239;pm</div></div>
         </div>
         "#;
         let entries = parse_embedded_folder_html(sample);
         assert_eq!(entries.len(), 3);
+        match &entries[1] {
+            FolderEntry::Spreadsheet {
+                id,
+                name,
+                last_modified,
+            } => {
+                assert_eq!(id, "1Grade7PSheetID123");
+                assert_eq!(name, "Grade 7P Consolidation");
+                assert_eq!(last_modified, "Dec 10");
+            }
+            _ => panic!("Expected spreadsheet entry"),
+        }
     }
 }

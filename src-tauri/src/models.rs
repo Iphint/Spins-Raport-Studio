@@ -1,11 +1,12 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum SchoolLevel {
     Primary,
     Lower,
     Higher,
+    #[default]
     Other,
 }
 
@@ -444,6 +445,18 @@ pub struct ArchiveInspectDTO {
     pub classes: Vec<ArchiveInspectClassDTO>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DriveCachedFile {
+    pub drive_id: String,
+    pub name: String,
+    pub last_modified: String,
+    pub local_path: String,
+    pub bucket: String,
+    pub level: SchoolLevel,
+    pub synced_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppStateSnapshot {
@@ -452,6 +465,8 @@ pub struct AppStateSnapshot {
     pub auto_pdf_on_sync: bool,
     pub is_syncing: bool,
     pub needs_template_refresh: bool,
+    #[serde(default)]
+    pub last_updated_grades: Vec<String>,
     pub open_excel_files: Vec<String>,
     pub inferred_school_days: Option<i64>,
     pub detected_academic_year: String,
