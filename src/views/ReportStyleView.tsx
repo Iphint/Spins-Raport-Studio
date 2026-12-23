@@ -190,6 +190,51 @@ export function ReportStyleView({
   const [draft, setDraft] = useState<ReportStyleConfig>(persistedStyle);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // General (All Classes) Report Title & Period (Half Yearly vs Yearly / Final)
+  const [draftReportTitle, setDraftReportTitle] = useState<string>(
+    state.reportMeta.reportTitle ?? ''
+  );
+  const [draftReportPeriod, setDraftReportPeriod] = useState<string>(
+    state.reportMeta.reportPeriod ?? ''
+  );
+  const headingFocusedRef = useRef(false);
+  const headingSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!headingFocusedRef.current) {
+      setDraftReportTitle(state.reportMeta.reportTitle ?? '');
+      setDraftReportPeriod(state.reportMeta.reportPeriod ?? '');
+    }
+  }, [state.reportMeta.reportTitle, state.reportMeta.reportPeriod]);
+
+  const persistReportHeading = async (nextTitle: string, nextPeriod: string) => {
+    setSaving(true);
+    try {
+      const nextState = await api.saveReportMeta(
+        nextTitle.trim(),
+        nextPeriod.trim(),
+        state.reportMeta.issueDate,
+        state.reportMeta.totalSchoolDays
+      );
+      onStateChange(nextState);
+    } catch (err) {
+      onToast(`Failed saving report title: ${String(err)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const scheduleHeadingSave = (nextTitle: string, nextPeriod: string, immediate = false) => {
+    if (headingSaveTimerRef.current) clearTimeout(headingSaveTimerRef.current);
+    if (immediate) {
+      void persistReportHeading(nextTitle, nextPeriod);
+      return;
+    }
+    headingSaveTimerRef.current = setTimeout(() => {
+      void persistReportHeading(nextTitle, nextPeriod);
+    }, 350);
+  };
+
   // Keep valid target/preview grade when classes list updates
   useEffect(() => {
     if (state.classes.length === 0) return;
@@ -495,6 +540,76 @@ export function ReportStyleView({
             </div>
           )}
 
+          {scopeMode === 'global' && (
+            <div className="style-card">
+              <div className="style-card-title">Report Heading (Half Yearly / Final — All Classes)</div>
+              <div className="preset-chip-row">
+                {[
+                  { label: 'Half Yearly', val: 'HALF YEARLY REPORT CARD' },
+                  { label: 'Yearly', val: 'YEARLY REPORT CARD' },
+                  { label: 'Final', val: 'FINAL REPORT CARD' },
+                  { label: 'Semester 2', val: 'SECOND SEMESTER EXAMINATION' },
+                  { label: 'Auto (Excel)', val: '' },
+                ].map((preset) => {
+                  const active = draftReportTitle.trim().toUpperCase() === preset.val;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className={`preset-chip ${active ? 'active' : ''}`}
+                      onClick={() => {
+                        setDraftReportTitle(preset.val);
+                        scheduleHeadingSave(preset.val, draftReportPeriod, true);
+                      }}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="style-row">
+                <span className="style-row-label">Report Title (Paper 1, 2 &amp; 3)</span>
+                <input
+                  type="text"
+                  className="style-text-input"
+                  value={draftReportTitle}
+                  placeholder="Auto from Excel (e.g. HALF YEARLY REPORT CARD)"
+                  onFocus={() => {
+                    headingFocusedRef.current = true;
+                  }}
+                  onBlur={() => {
+                    headingFocusedRef.current = false;
+                  }}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setDraftReportTitle(v);
+                    scheduleHeadingSave(v, draftReportPeriod);
+                  }}
+                />
+              </div>
+              <div className="style-row">
+                <span className="style-row-label">Report Period (below Title)</span>
+                <input
+                  type="text"
+                  className="style-text-input"
+                  value={draftReportPeriod}
+                  placeholder="e.g. December 2026 or June 2026"
+                  onFocus={() => {
+                    headingFocusedRef.current = true;
+                  }}
+                  onBlur={() => {
+                    headingFocusedRef.current = false;
+                  }}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setDraftReportPeriod(v);
+                    scheduleHeadingSave(draftReportTitle, v);
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
           <div className="style-card">
             <div className="style-card-title">Logo &amp; Header</div>
             <StyleNumberControl
@@ -722,7 +837,11 @@ export function ReportStyleView({
                 <div className="a5-doc">
                   <A5StudentPapers
                     student={currentStudent}
-                    options={previewData.options}
+                    options={{
+                      ...previewData.options,
+                      reportTitle: draftReportTitle,
+                      reportPeriod: draftReportPeriod,
+                    }}
                     logoSealUri={state.assets.logoSealDataUri}
                     styleOverride={draft}
                   />

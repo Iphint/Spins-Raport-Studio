@@ -76,6 +76,7 @@ pub fn run() {
             commands::report_meta::save_class_report_style,
             commands::report_meta::reset_report_style,
             commands::report_meta::save_class_subject_mode,
+            commands::report_meta::save_class_subject_label,
             commands::report_meta::reset_class_subject_modes,
             commands::report_meta::set_include_drive_on_sync,
             commands::report_meta::remove_drive_source,

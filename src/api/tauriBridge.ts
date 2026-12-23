@@ -58,8 +58,14 @@ export function createTauriApi(): TauriDesktopBridge {
         autoPdfOnSync: prefs.autoPdfOnSync,
       }),
 
-    saveReportMeta: (reportPeriod: string, issueDate: string, totalSchoolDays: string) =>
+    saveReportMeta: (
+      reportTitle: string,
+      reportPeriod: string,
+      issueDate: string,
+      totalSchoolDays: string
+    ) =>
       invoke<AppStateSnapshot>('save_report_meta', {
+        reportTitle,
         reportPeriod,
         issueDate,
         totalSchoolDays,
@@ -86,6 +92,13 @@ export function createTauriApi(): TauriDesktopBridge {
 
     saveClassSubjectMode: (gradeCode: string, subjectName: string, mode: 'core' | 'non_core') =>
       invoke<AppStateSnapshot>('save_class_subject_mode', { gradeCode, subjectName, mode }),
+
+    saveClassSubjectLabel: (gradeCode: string, subjectName: string, customLabel: string) =>
+      invoke<AppStateSnapshot>('save_class_subject_label', {
+        gradeCode,
+        subjectName,
+        customLabel,
+      }),
 
     resetClassSubjectModes: (gradeCode: string) =>
       invoke<AppStateSnapshot>('reset_class_subject_modes', { gradeCode }),

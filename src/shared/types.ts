@@ -94,6 +94,7 @@ export interface ReportStyleStore {
 }
 
 export interface ResolvedReportOptionsDTO {
+  reportTitle?: string;
   reportPeriod: string;
   issueDate: string;
   totalSchoolDays: number | null;
@@ -101,6 +102,7 @@ export interface ResolvedReportOptionsDTO {
   promotionText: string;
   style?: ReportStyleConfig;
   subjectModes?: Record<string, string>;
+  subjectLabels?: Record<string, string>;
 }
 
 export interface ClassReportDataDTO {
@@ -160,11 +162,13 @@ export interface GradePromotionConfig {
 }
 
 export interface ReportMetaConfig {
+  reportTitle: string;
   reportPeriod: string;
   issueDate: string;
   totalSchoolDays: string;
   gradePromotions: Record<string, GradePromotionConfig>;
   classSubjectModes: Record<string, Record<string, string>>;
+  classSubjectLabels: Record<string, Record<string, string>>;
 }
 
 export interface DriveSourceRecord {
@@ -346,13 +350,19 @@ export interface SpinsDesktopAPI {
   removeSourceFolder: (id: number) => Promise<AppStateSnapshot>;
   syncNow: (opts?: { force?: boolean; exportPdf?: boolean }) => Promise<AppStateSnapshot>;
   setPreferences: (prefs: { autoWatch?: boolean; autoPdfOnSync?: boolean }) => Promise<AppStateSnapshot>;
-  saveReportMeta: (reportPeriod: string, issueDate: string, totalSchoolDays: string) => Promise<AppStateSnapshot>;
+  saveReportMeta: (
+    reportTitle: string,
+    reportPeriod: string,
+    issueDate: string,
+    totalSchoolDays: string
+  ) => Promise<AppStateSnapshot>;
   saveGradePromotion: (gradeCode: string, enabled: boolean, text?: string) => Promise<AppStateSnapshot>;
   saveAllPromotions: (enabled: boolean) => Promise<AppStateSnapshot>;
   saveGlobalReportStyle: (style: ReportStyleConfig, clearOverrides?: boolean) => Promise<AppStateSnapshot>;
   saveClassReportStyle: (gradeCode: string, style: ReportStyleConfig | null) => Promise<AppStateSnapshot>;
   resetReportStyle: (gradeCode?: string | null) => Promise<AppStateSnapshot>;
   saveClassSubjectMode: (gradeCode: string, subjectName: string, mode: 'core' | 'non_core') => Promise<AppStateSnapshot>;
+  saveClassSubjectLabel: (gradeCode: string, subjectName: string, customLabel: string) => Promise<AppStateSnapshot>;
   resetClassSubjectModes: (gradeCode: string) => Promise<AppStateSnapshot>;
   addDriveSource: (
     url: string,

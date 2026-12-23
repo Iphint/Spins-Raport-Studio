@@ -174,11 +174,13 @@ pub struct GradePromotionConfig {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ReportMetaConfig {
+    pub report_title: String,
     pub report_period: String,
     pub issue_date: String,
     pub total_school_days: String,
     pub grade_promotions: BTreeMap<String, GradePromotionConfig>,
     pub class_subject_modes: BTreeMap<String, BTreeMap<String, String>>,
+    pub class_subject_labels: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -278,6 +280,8 @@ pub struct ReportStyleStore {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedReportOptions {
+    #[serde(default)]
+    pub report_title: String,
     pub report_period: String,
     pub issue_date: String,
     pub total_school_days: Option<i64>,
@@ -287,6 +291,8 @@ pub struct ResolvedReportOptions {
     pub style: ReportStyleConfig,
     #[serde(default)]
     pub subject_modes: BTreeMap<String, String>,
+    #[serde(default)]
+    pub subject_labels: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

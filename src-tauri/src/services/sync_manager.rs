@@ -910,12 +910,13 @@ impl SyncManager {
 
     pub fn save_report_meta(
         &mut self,
+        report_title: Option<&str>,
         report_period: &str,
         issue_date: &str,
         total_school_days: &str,
     ) -> AppStateSnapshot {
         self.db
-            .set_report_meta(report_period, issue_date, total_school_days);
+            .set_report_meta(report_title, report_period, issue_date, total_school_days);
         self.rerender_grades(None);
         self.get_state_snapshot()
     }
@@ -977,6 +978,18 @@ impl SyncManager {
     ) -> AppStateSnapshot {
         self.db
             .set_class_subject_mode(grade_code, subject_name, mode);
+        self.emit_state();
+        self.get_state_snapshot()
+    }
+
+    pub fn save_class_subject_label(
+        &mut self,
+        grade_code: &str,
+        subject_name: &str,
+        custom_label: &str,
+    ) -> AppStateSnapshot {
+        self.db
+            .set_class_subject_label(grade_code, subject_name, custom_label);
         self.emit_state();
         self.get_state_snapshot()
     }

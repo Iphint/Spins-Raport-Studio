@@ -66,8 +66,14 @@ fn verify_full_rust_jsx_a5_core_and_headless_pdf() {
     assert!(out_dir.join("Reports_A5").exists(), "Reports_A5/ must exist");
     assert_eq!(snap1.sync_runs[0].status, "OK");
 
-    // 3. Report Period, Issue Date, Total School Days & Auto Next Class Promotion
-    let snap_meta = mgr.save_report_meta("June 2026", "20 June 2026", "98");
+    // 3. Global Report Title, Report Period, Issue Date, Total School Days & Auto Next Class Promotion
+    let snap_meta = mgr.save_report_meta(
+        Some("FINAL REPORT CARD"),
+        "June 2026",
+        "20 June 2026",
+        "98",
+    );
+    assert_eq!(snap_meta.report_meta.report_title, "FINAL REPORT CARD");
     assert_eq!(snap_meta.report_meta.report_period, "June 2026");
     let snap_promo = mgr.save_grade_promotion("7P", true, None);
     let g7_after = snap_promo
@@ -82,6 +88,7 @@ fn verify_full_rust_jsx_a5_core_and_headless_pdf() {
     let g7_data = mgr
         .get_class_report_data("7P")
         .expect("get_class_report_data 7P");
+    assert_eq!(g7_data.options.report_title, "FINAL REPORT CARD");
     assert_eq!(g7_data.options.report_period, "June 2026");
     assert_eq!(g7_data.options.issue_date, "20 June 2026");
     assert_eq!(g7_data.options.promotion_text, "PROMOTION GRANTED TO GRADE 8");
@@ -114,18 +121,29 @@ fn verify_full_rust_jsx_a5_core_and_headless_pdf() {
     assert_eq!(g7_reset.options.style.logo_size_px, 78.0, "Reset restores official default");
     println!("[PASS] Report Style Massive (Global) + Per-Class Custom Override & Reset verified!");
 
-    // 4c. Verify Per-Class Core vs Non-Core Subject Mode Config
+    // 4c. Verify Per-Class Core vs Non-Core Subject Mode & Custom Display Name Config
     assert!(!g7_after.subjects.is_empty(), "ClassSummaryDTO must list detected Excel subjects");
     mgr.save_class_subject_mode("7P", "Mandarin", "core");
     mgr.save_class_subject_mode("7P", "Science", "non_core");
+    mgr.save_class_subject_label("7P", "Integrated AI", "Artificial Intelligence");
     let g7_modes = mgr.get_class_report_data("7P").unwrap();
     assert_eq!(g7_modes.options.subject_modes.get("mandarin").map(String::as_str), Some("core"));
     assert_eq!(g7_modes.options.subject_modes.get("science").map(String::as_str), Some("non_core"));
+    assert_eq!(
+        g7_modes.options.subject_labels.get("integrated ai").map(String::as_str),
+        Some("Artificial Intelligence")
+    );
     let g8_modes = mgr.get_class_report_data("8P").unwrap();
     assert!(g8_modes.options.subject_modes.is_empty(), "Subject modes must be scoped per class");
+    assert!(
+        g8_modes.options.subject_labels.is_empty(),
+        "Custom subject labels must be scoped per class"
+    );
     mgr.reset_class_subject_modes("7P");
-    assert!(mgr.get_class_report_data("7P").unwrap().options.subject_modes.is_empty());
-    println!("[PASS] Per-Class Core vs Non-Core Subject Modes verified!");
+    let g7_cleared = mgr.get_class_report_data("7P").unwrap();
+    assert!(g7_cleared.options.subject_modes.is_empty());
+    assert!(g7_cleared.options.subject_labels.is_empty());
+    println!("[PASS] Per-Class Core/Non-Core Subject Modes & Custom Subject Labels verified!");
 
     // 4d. Verify Google Drive Live Source Registration, Toggle & Remove
     let rec = mgr

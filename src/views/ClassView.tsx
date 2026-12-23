@@ -15,7 +15,7 @@ import {
   exportTargetPdfFromJsx,
   openStudentHtmlFromJsx,
 } from '../reports/jsxReportService';
-import { a5SubjectLabel, isNonCoreSubject } from '../reports/reportFormatters';
+import { a5SubjectLabel, isNonCoreSubject, resolveSubjectLabel } from '../reports/reportFormatters';
 import type { AppStateSnapshot, StudentSummaryDTO } from '../shared/types';
 
 interface ClassViewProps {
@@ -50,6 +50,7 @@ export function ClassView({
   const cls = state.classes.find((c) => c.gradeCode === selectedGrade) ?? state.classes[0];
 
   // Controlled report metadata (synced from state only when external values change while not typing)
+  const [reportTitle, setReportTitle] = useState(state.reportMeta.reportTitle ?? '');
   const [reportPeriod, setReportPeriod] = useState(state.reportMeta.reportPeriod);
   const [issueDate, setIssueDate] = useState(state.reportMeta.issueDate);
   const [totalSchoolDays, setTotalSchoolDays] = useState(state.reportMeta.totalSchoolDays);
@@ -59,11 +60,13 @@ export function ClassView({
 
   useEffect(() => {
     if (!metaFocusedRef.current) {
+      setReportTitle(state.reportMeta.reportTitle ?? '');
       setReportPeriod(state.reportMeta.reportPeriod);
       setIssueDate(state.reportMeta.issueDate);
       setTotalSchoolDays(state.reportMeta.totalSchoolDays);
     }
   }, [
+    state.reportMeta.reportTitle,
     state.reportMeta.reportPeriod,
     state.reportMeta.issueDate,
     state.reportMeta.totalSchoolDays,
@@ -77,8 +80,33 @@ export function ClassView({
   const [subjectsExpanded, setSubjectsExpanded] = useState(false);
 
   const classSubjectModes = cls ? (state.reportMeta.classSubjectModes?.[cls.gradeCode] ?? {}) : {};
+  const classSubjectLabels = cls
+    ? (state.reportMeta.classSubjectLabels?.[cls.gradeCode] ?? {})
+    : {};
   const classSubjects = cls?.subjects ?? [];
-  const hasCustomSubjectModes = Object.keys(classSubjectModes).length > 0;
+  const customLabelCount = Object.keys(classSubjectLabels).length;
+  const hasCustomSubjectConfig =
+    Object.keys(classSubjectModes).length > 0 || customLabelCount > 0;
+
+  // Local draft inputs for per-class custom subject labels (keyed by lowercase Excel subject name)
+  const [subjectLabelDrafts, setSubjectLabelDrafts] = useState<Record<string, string>>({});
+  const editingSubjKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const nextDrafts: Record<string, string> = {};
+    for (const s of classSubjects) {
+      const k = s.trim().toLowerCase();
+      nextDrafts[k] = resolveSubjectLabel(s, classSubjectLabels);
+    }
+    setSubjectLabelDrafts((prev) => {
+      const activeKey = editingSubjKeyRef.current;
+      if (activeKey && prev[activeKey] !== undefined) {
+        nextDrafts[activeKey] = prev[activeKey];
+      }
+      return nextDrafts;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cls?.gradeCode, state.reportMeta.classSubjectLabels]);
 
   useEffect(() => {
     setPromoText(resolvedPromoText);
@@ -153,30 +181,68 @@ export function ClassView({
 
   const autoDaysPh = state.inferredSchoolDays ? `Auto: ${state.inferredSchoolDays}` : 'e.g. 98';
 
-  const saveMeta = async (pVal: string, dVal: string, sVal: string, silent = false) => {
+  const saveMeta = async (
+    tVal: string,
+    pVal: string,
+    dVal: string,
+    sVal: string,
+    silent = false
+  ) => {
     if (metaTimerRef.current) {
       clearTimeout(metaTimerRef.current);
       metaTimerRef.current = null;
     }
     if (!silent) setSavingMeta(true);
     try {
-      const next = await api.saveReportMeta(pVal.trim(), dVal.trim(), sVal.trim());
+      const next = await api.saveReportMeta(tVal.trim(), pVal.trim(), dVal.trim(), sVal.trim());
       onStateChange(next);
+      const tTxt = tVal.trim() || 'Auto (Excel)';
       const pTxt = pVal.trim()
         ? `( ${pVal.trim().replace(/^\(|\)$/g, '').trim()} )`
         : 'blank';
       const dTxt = dVal.trim() || 'blank';
       const sdTxt =
         sVal.trim() || (next.inferredSchoolDays ? `auto ${next.inferredSchoolDays}` : 'auto');
-      onToast(`Updated all classes — Period: ${pTxt} · Date: ${dTxt} · School Days: ${sdTxt}`);
+      onToast(
+        `Updated all classes — Title: ${tTxt} · Period: ${pTxt} · Date: ${dTxt} · School Days: ${sdTxt}`
+      );
     } finally {
       if (!silent) setSavingMeta(false);
     }
   };
 
-  const scheduleMetaAutoSave = (pVal: string, dVal: string, sVal: string) => {
+  const scheduleMetaAutoSave = (tVal: string, pVal: string, dVal: string, sVal: string) => {
     if (metaTimerRef.current) clearTimeout(metaTimerRef.current);
-    metaTimerRef.current = setTimeout(() => void saveMeta(pVal, dVal, sVal, true), 600);
+    metaTimerRef.current = setTimeout(() => void saveMeta(tVal, pVal, dVal, sVal, true), 600);
+  };
+
+  const commitSubjectLabel = async (subj: string, rawVal: string) => {
+    const key = subj.trim().toLowerCase();
+    const defaultLbl = a5SubjectLabel(subj);
+    const trimmed = rawVal.trim();
+    const effectiveToStore = !trimmed || trimmed === defaultLbl ? '' : trimmed;
+    const prevStored = (classSubjectLabels[key] ?? '').trim();
+
+    if (effectiveToStore === prevStored) {
+      // Ensure input displays the clean resolved value if user cleared it
+      setSubjectLabelDrafts((prev) => ({
+        ...prev,
+        [key]: effectiveToStore || defaultLbl,
+      }));
+      return;
+    }
+
+    const next = await api.saveClassSubjectLabel(cls.gradeCode, subj, effectiveToStore);
+    onStateChange(next);
+    setSubjectLabelDrafts((prev) => ({
+      ...prev,
+      [key]: effectiveToStore || defaultLbl,
+    }));
+    onToast(
+      effectiveToStore
+        ? `${cls.gradeDisplay} · "${subj}" renamed to "${effectiveToStore}"`
+        : `${cls.gradeDisplay} · "${subj}" restored to default label`
+    );
   };
 
   const savePromo = async (nextEnabled: boolean) => {
@@ -375,6 +441,38 @@ export function ClassView({
         {/* All Classes Report Metadata */}
         <div className="sig-bar meta-bar">
           <span className="sig-bar-tag">All Classes</span>
+          <div className="sig-field wide">
+            <label htmlFor="reportTitleInput">Report Title (Half Yearly / Final)</label>
+            <input
+              id="reportTitleInput"
+              type="text"
+              list="reportTitlePresets"
+              value={reportTitle}
+              placeholder="Auto (Excel): HALF YEARLY REPORT CARD"
+              onFocus={() => {
+                metaFocusedRef.current = true;
+              }}
+              onBlur={() => {
+                metaFocusedRef.current = false;
+              }}
+              onChange={(e) => {
+                const v = e.target.value;
+                setReportTitle(v);
+                scheduleMetaAutoSave(v, reportPeriod, issueDate, totalSchoolDays);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter')
+                  void saveMeta(reportTitle, reportPeriod, issueDate, totalSchoolDays);
+              }}
+            />
+            <datalist id="reportTitlePresets">
+              <option value="HALF YEARLY REPORT CARD" />
+              <option value="YEARLY REPORT CARD" />
+              <option value="FINAL REPORT CARD" />
+              <option value="SECOND SEMESTER REPORT CARD" />
+              <option value="SECOND SEMESTER EXAMINATION" />
+            </datalist>
+          </div>
           <div className="sig-field">
             <label htmlFor="reportPeriodInput">Report Period (below Title)</label>
             <input
@@ -391,10 +489,11 @@ export function ClassView({
               onChange={(e) => {
                 const v = e.target.value;
                 setReportPeriod(v);
-                scheduleMetaAutoSave(v, issueDate, totalSchoolDays);
+                scheduleMetaAutoSave(reportTitle, v, issueDate, totalSchoolDays);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') void saveMeta(reportPeriod, issueDate, totalSchoolDays);
+                if (e.key === 'Enter')
+                  void saveMeta(reportTitle, reportPeriod, issueDate, totalSchoolDays);
               }}
             />
           </div>
@@ -414,10 +513,11 @@ export function ClassView({
               onChange={(e) => {
                 const v = e.target.value;
                 setIssueDate(v);
-                scheduleMetaAutoSave(reportPeriod, v, totalSchoolDays);
+                scheduleMetaAutoSave(reportTitle, reportPeriod, v, totalSchoolDays);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') void saveMeta(reportPeriod, issueDate, totalSchoolDays);
+                if (e.key === 'Enter')
+                  void saveMeta(reportTitle, reportPeriod, issueDate, totalSchoolDays);
               }}
             />
           </div>
@@ -438,17 +538,18 @@ export function ClassView({
               onChange={(e) => {
                 const v = e.target.value;
                 setTotalSchoolDays(v);
-                scheduleMetaAutoSave(reportPeriod, issueDate, v);
+                scheduleMetaAutoSave(reportTitle, reportPeriod, issueDate, v);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') void saveMeta(reportPeriod, issueDate, totalSchoolDays);
+                if (e.key === 'Enter')
+                  void saveMeta(reportTitle, reportPeriod, issueDate, totalSchoolDays);
               }}
             />
           </div>
           <button
             className="btn primary"
             disabled={savingMeta}
-            onClick={() => void saveMeta(reportPeriod, issueDate, totalSchoolDays)}
+            onClick={() => void saveMeta(reportTitle, reportPeriod, issueDate, totalSchoolDays)}
           >
             {savingMeta ? 'Saving...' : 'Save'}
           </button>
@@ -508,29 +609,33 @@ export function ClassView({
           </button>
         </div>
 
-        {/* Per-Class Core (Numeric Marks /100) vs Non-Core (Letter Grade Only) Subject Configuration */}
+        {/* Per-Class Subject Configuration: Custom Display Names & Core / Non-Core */}
         {classSubjects.length > 0 && (
           <div className="subject-mode-bar">
             <div className="subject-mode-head">
               <div className="subject-mode-title-wrap">
                 <span className="sig-bar-tag">{cls.gradeDisplay}</span>
                 <span className="subject-mode-title">
-                  Subject Type: <strong>Core</strong> (Marks /100) vs <strong>Non-Core</strong> (Letter Grade)
+                  Class Subjects: <strong>Custom Name</strong> &amp; <strong>Core</strong> (Marks /100) /{' '}
+                  <strong>Non-Core</strong> (Grade)
                 </span>
                 <span className="subject-mode-counts">
                   {classSubjects.filter((s) => !isNonCoreSubject(s, classSubjectModes)).length} Core &middot;{' '}
                   {classSubjects.filter((s) => isNonCoreSubject(s, classSubjectModes)).length} Non-Core
+                  {customLabelCount > 0 ? ` · ${customLabelCount} Renamed` : ''}
                 </span>
               </div>
               <div className="head-actions">
-                {hasCustomSubjectModes && (
+                {hasCustomSubjectConfig && (
                   <button
                     className="btn ghost sm"
-                    title="Reset subject Core/Non-Core classification for this class back to automatic default"
+                    title="Reset custom subject names and Core/Non-Core modes for this class back to automatic defaults"
                     onClick={async () => {
                       const next = await api.resetClassSubjectModes(cls.gradeCode);
                       onStateChange(next);
-                      onToast(`Reset Core / Non-Core subjects for ${cls.gradeDisplay} to default.`);
+                      onToast(
+                        `Reset custom subject names & Core/Non-Core modes for ${cls.gradeDisplay} to default.`
+                      );
                     }}
                   >
                     Reset Auto
@@ -546,32 +651,100 @@ export function ClassView({
             </div>
 
             {subjectsExpanded && (
-              <div className="subject-chip-grid">
-                {classSubjects.map((subj) => {
-                  const nonCore = isNonCoreSubject(subj, classSubjectModes);
-                  const nextMode: 'core' | 'non_core' = nonCore ? 'core' : 'non_core';
-                  return (
-                    <button
-                      key={subj}
-                      type="button"
-                      className={`subj-chip ${nonCore ? 'non-core' : 'core'}`}
-                      title={`Click to switch ${a5SubjectLabel(subj)} to ${nonCore ? 'Core (Numeric Marks /100)' : 'Non-Core (Letter Grade only)'}`}
-                      onClick={async () => {
-                        const next = await api.saveClassSubjectMode(cls.gradeCode, subj, nextMode);
-                        onStateChange(next);
-                        onToast(
-                          `${cls.gradeDisplay} · ${a5SubjectLabel(subj)} -> ${
-                            nextMode === 'core' ? 'Core (Marks /100)' : 'Non-Core (Letter Grade)'
-                          }`
-                        );
-                      }}
-                    >
-                      <span className="subj-chip-name">{a5SubjectLabel(subj)}</span>
-                      <span className="subj-chip-badge">{nonCore ? 'Non-Core · A+' : 'Core · 100'}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              <>
+                <div className="subject-edit-hint">
+                  Ubah teks nama subject khusus untuk <strong>{cls.gradeDisplay}</strong> (mis. ubah{' '}
+                  <code>AI Integrated</code> menjadi teks lain untuk raport kelas ini — tidak memengaruhi kelas lain).
+                  Tekan <strong>Enter</strong> atau klik di luar untuk auto-save; kosongkan untuk kembali ke nama Excel.
+                </div>
+                <div className="subject-edit-grid">
+                  {classSubjects.map((subj) => {
+                    const key = subj.trim().toLowerCase();
+                    const nonCore = isNonCoreSubject(subj, classSubjectModes);
+                    const nextMode: 'core' | 'non_core' = nonCore ? 'core' : 'non_core';
+                    const defaultLbl = a5SubjectLabel(subj);
+                    const customStored = (classSubjectLabels[key] ?? '').trim();
+                    const isRenamed = Boolean(customStored && customStored !== defaultLbl);
+                    const draftVal = subjectLabelDrafts[key] ?? (customStored || defaultLbl);
+                    return (
+                      <div
+                        key={subj}
+                        className={`subj-edit-card ${nonCore ? 'non-core' : 'core'} ${isRenamed ? 'renamed' : ''}`}
+                      >
+                        <div className="subj-edit-top">
+                          <input
+                            type="text"
+                            className="subj-name-input"
+                            value={draftVal}
+                            placeholder={defaultLbl}
+                            title={`Display name on ${cls.gradeDisplay} report card (Excel column: ${subj})`}
+                            onFocus={() => {
+                              editingSubjKeyRef.current = key;
+                            }}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setSubjectLabelDrafts((prev) => ({ ...prev, [key]: val }));
+                            }}
+                            onBlur={(e) => {
+                              editingSubjKeyRef.current = null;
+                              void commitSubjectLabel(subj, e.target.value);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.currentTarget.blur();
+                              } else if (e.key === 'Escape') {
+                                editingSubjKeyRef.current = null;
+                                setSubjectLabelDrafts((prev) => ({
+                                  ...prev,
+                                  [key]: customStored || defaultLbl,
+                                }));
+                                e.currentTarget.blur();
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className={`subj-mode-toggle ${nonCore ? 'non-core' : 'core'}`}
+                            title={`Click to switch to ${nonCore ? 'Core (Numeric Marks /100)' : 'Non-Core (Letter Grade only)'}`}
+                            onClick={async () => {
+                              const next = await api.saveClassSubjectMode(
+                                cls.gradeCode,
+                                subj,
+                                nextMode
+                              );
+                              onStateChange(next);
+                              onToast(
+                                `${cls.gradeDisplay} · ${draftVal || defaultLbl} -> ${
+                                  nextMode === 'core'
+                                    ? 'Core (Marks /100)'
+                                    : 'Non-Core (Letter Grade)'
+                                }`
+                              );
+                            }}
+                          >
+                            {nonCore ? 'Non-Core · A+' : 'Core · 100'}
+                          </button>
+                        </div>
+                        {isRenamed && (
+                          <div className="subj-orig-row">
+                            <span className="subj-orig-txt" title={`Original Excel header: ${subj}`}>
+                              Excel: {subj}
+                            </span>
+                            <button
+                              type="button"
+                              className="subj-orig-reset"
+                              title="Restore original Excel subject name"
+                              onClick={() => void commitSubjectLabel(subj, '')}
+                            >
+                              Reset
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
             )}
           </div>
         )}

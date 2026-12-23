@@ -139,6 +139,11 @@ impl SpinsDatabase {
 
     // --- Report Metadata ---
     pub fn get_report_meta(&self) -> ReportMetaConfig {
+        let report_title = self
+            .get_setting("report_title")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         let report_period = self.get_setting("report_period").unwrap_or_default().trim().to_string();
         let issue_date = self.get_setting("issue_date").unwrap_or_default().trim().to_string();
         let total_school_days = self
@@ -156,18 +161,35 @@ impl SpinsDatabase {
                 serde_json::from_str::<BTreeMap<String, BTreeMap<String, String>>>(&raw).ok()
             })
             .unwrap_or_default();
+        let class_subject_labels = self
+            .get_setting("class_subject_labels")
+            .and_then(|raw| {
+                serde_json::from_str::<BTreeMap<String, BTreeMap<String, String>>>(&raw).ok()
+            })
+            .unwrap_or_default();
 
         ReportMetaConfig {
+            report_title,
             report_period,
             issue_date,
             total_school_days,
             grade_promotions,
             class_subject_modes,
+            class_subject_labels,
         }
     }
 
-    pub fn set_report_meta(&self, report_period: &str, issue_date: &str, total_school_days: &str) {
+    pub fn set_report_meta(
+        &self,
+        report_title: Option<&str>,
+        report_period: &str,
+        issue_date: &str,
+        total_school_days: &str,
+    ) {
         let cleaned_days: String = total_school_days.chars().filter(|c| c.is_ascii_digit()).collect();
+        if let Some(t) = report_title {
+            self.set_setting("report_title", t.trim());
+        }
         self.set_setting("report_period", report_period.trim());
         self.set_setting("issue_date", issue_date.trim());
         self.set_setting("total_school_days", cleaned_days.trim());
@@ -237,15 +259,17 @@ impl SpinsDatabase {
     }
 
     pub fn reset_report_meta(&self) {
+        self.set_setting("report_title", "");
         self.set_setting("report_period", "");
         self.set_setting("issue_date", "");
         self.set_setting("total_school_days", "");
         self.set_setting("grade_promotions", "{}");
         self.set_setting("class_subject_modes", "{}");
+        self.set_setting("class_subject_labels", "{}");
         self.set_setting("report_style_store", "");
     }
 
-    // --- Per-Class Core vs Non-Core Subject Modes ---
+    // --- Per-Class Core vs Non-Core Subject Modes & Custom Subject Labels ---
     pub fn set_class_subject_mode(&self, grade_code: &str, subject_name: &str, mode: &str) {
         let gc = grade_code.trim().to_string();
         let subj_key = subject_name.trim().to_lowercase();
@@ -266,13 +290,49 @@ impl SpinsDatabase {
         }
     }
 
+    pub fn set_class_subject_label(&self, grade_code: &str, subject_name: &str, custom_label: &str) {
+        let gc = grade_code.trim().to_string();
+        let subj_key = subject_name.trim().to_lowercase();
+        if gc.is_empty() || subj_key.is_empty() {
+            return;
+        }
+        let clean_lbl = custom_label.trim().to_string();
+        let mut meta = self.get_report_meta();
+        if clean_lbl.is_empty() {
+            if let Some(map) = meta.class_subject_labels.get_mut(&gc) {
+                map.remove(&subj_key);
+                if map.is_empty() {
+                    meta.class_subject_labels.remove(&gc);
+                }
+            }
+        } else {
+            meta.class_subject_labels
+                .entry(gc)
+                .or_default()
+                .insert(subj_key, clean_lbl);
+        }
+        if let Ok(json) = serde_json::to_string(&meta.class_subject_labels) {
+            self.set_setting("class_subject_labels", &json);
+        }
+    }
+
     pub fn reset_class_subject_modes(&self, grade_code: &str) {
         let mut meta = self.get_report_meta();
-        if meta.class_subject_modes.remove(grade_code.trim()).is_some() {
+        let gc = grade_code.trim();
+        let mut changed = false;
+        if meta.class_subject_modes.remove(gc).is_some() {
             if let Ok(json) = serde_json::to_string(&meta.class_subject_modes) {
                 self.set_setting("class_subject_modes", &json);
             }
+            changed = true;
         }
+        if meta.class_subject_labels.remove(gc).is_some() {
+            if let Ok(json) = serde_json::to_string(&meta.class_subject_labels) {
+                self.set_setting("class_subject_labels", &json);
+            }
+            changed = true;
+        }
+        let _ = changed;
     }
 
     // --- Attached Google Drive Live Consolidation Sources ---
@@ -427,7 +487,13 @@ impl SpinsDatabase {
             .get(grade_code)
             .cloned()
             .unwrap_or_default();
+        let subject_labels = meta
+            .class_subject_labels
+            .get(grade_code)
+            .cloned()
+            .unwrap_or_default();
         ResolvedReportOptions {
+            report_title: meta.report_title,
             report_period: meta.report_period,
             issue_date: meta.issue_date,
             total_school_days: total_days,
@@ -435,6 +501,7 @@ impl SpinsDatabase {
             promotion_text: promo_text,
             style: resolved_style,
             subject_modes,
+            subject_labels,
         }
     }
 

@@ -11,11 +11,11 @@
 
 import type { ReportStyleConfig, ResolvedReportOptionsDTO, StudentRecordDTO } from '../shared/types';
 import {
-  a5SubjectLabel,
   formatAttendanceSentence,
   formatMark,
   formatPeriodParens,
   isNonCoreSubject,
+  resolveSubjectLabel,
 } from './reportFormatters';
 import { reportStyleToCssVars } from './reportStyleCss';
 
@@ -34,7 +34,8 @@ export function A5StudentPapers({
 }: A5StudentPapersProps) {
   const scopeVars = reportStyleToCssVars(styleOverride ?? options.style);
   const academicYear = student.academicYear || 'Academic Year 2026 - 2027';
-  const reportTitle = student.reportTitle.trim() || 'HALF YEARLY REPORT CARD';
+  const reportTitle =
+    options.reportTitle?.trim() || student.reportTitle.trim() || 'HALF YEARLY REPORT CARD';
   const periodDisp = formatPeriodParens(options.reportPeriod);
   const issueDate = options.issueDate.trim();
   const promotionText = options.promotionEnabled ? options.promotionText.trim() : '';
@@ -119,14 +120,18 @@ export function A5StudentPapers({
             <tbody>
               {majorSubjects.map((subj, idx) => (
                 <tr key={`maj-${idx}`}>
-                  <td className="subj-cell">{a5SubjectLabel(subj.name)}</td>
+                  <td className="subj-cell">
+                    {resolveSubjectLabel(subj.name, options.subjectLabels)}
+                  </td>
                   <td className="max-cell">100</td>
                   <td className="obt-cell">{subj.markDisplay}</td>
                 </tr>
               ))}
               {gradeOnlySubjects.map((subj, idx) => (
                 <tr key={`grd-${idx}`}>
-                  <td className="subj-cell">{a5SubjectLabel(subj.name)}</td>
+                  <td className="subj-cell">
+                    {resolveSubjectLabel(subj.name, options.subjectLabels)}
+                  </td>
                   <td className="max-cell" />
                   <td className="obt-cell">{subj.grade}</td>
                 </tr>

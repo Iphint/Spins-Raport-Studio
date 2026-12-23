@@ -46,6 +46,20 @@ export function a5SubjectLabel(name: string): string {
   return name;
 }
 
+/**
+ * Resolves the printed subject display label for a specific class, preferring any
+ * per-class custom subject label override over the default formatted Excel label.
+ */
+export function resolveSubjectLabel(
+  name: string,
+  subjectLabels?: Record<string, string> | null
+): string {
+  const key = name.trim().toLowerCase();
+  const custom = subjectLabels?.[key]?.trim();
+  if (custom) return custom;
+  return a5SubjectLabel(name);
+}
+
 export function formatPeriodParens(raw: string): string {
   const inner = raw.trim().replace(/^\(+/, '').replace(/\)+$/, '').trim();
   if (!inner) return '';
