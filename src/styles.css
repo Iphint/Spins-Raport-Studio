@@ -57,7 +57,14 @@ body {
   padding: 32px;
   box-shadow: 0 8px 30px rgba(15, 23, 42, 0.06);
 }
-.setup-logo { height: 32px; width: auto; display: block; margin-bottom: 16px; }
+.setup-logos {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.setup-logo { height: 32px; width: auto; display: block; }
+.setup-it-logo { height: 38px; width: 38px; display: block; object-fit: contain; flex-shrink: 0; }
 .setup-badge {
   display: inline-block;
   font-size: 11px;
@@ -118,6 +125,7 @@ body {
   overflow: hidden;
 }
 .brand img { height: 24px; width: auto; display: block; flex-shrink: 0; }
+.brand img.brand-it-logo { height: 28px; width: 28px; object-fit: contain; }
 .vdiv { width: 1px; height: 18px; background: var(--border); flex-shrink: 0; }
 .app-name { font-weight: 650; font-size: 13.5px; letter-spacing: -0.01em; white-space: nowrap; }
 .pill-badge {
@@ -805,6 +813,53 @@ tbody tr:hover { background: #f8fafc; }
   flex-direction: column;
   gap: 12px;
   flex-shrink: 0;
+}
+.paper-tabs-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: #eef2f7;
+  padding: 3px;
+  border-radius: 9px;
+  gap: 3px;
+  border: 1px solid var(--border);
+}
+.paper-tab {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 7px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: background .12s, color .12s;
+}
+.paper-tab.active {
+  background: var(--navy);
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16);
+}
+.paper-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #d97706;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.paper-tab.active .paper-dot {
+  background: #fbbf24;
+}
+.paper-banner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 .scope-status-banner {
   font-size: 12px;

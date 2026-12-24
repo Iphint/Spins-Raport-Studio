@@ -7,6 +7,7 @@ pub const MONOTYPE_CORSIVA_TTF: &[u8] = include_bytes!("../../../assets/Monotype
 pub const LOGO_SPINS_SEAL_PNG: &[u8] = include_bytes!("../../../assets/logo_spins_seal_wm.png");
 pub const LOGO_SPINS_CAMBRIDGE_PNG: &[u8] =
     include_bytes!("../../../assets/logo_spins_cambridge_dark_opt.png");
+pub const LOGO_IT_STAFF_PNG: &[u8] = include_bytes!("../../../assets/logo_it_staff_opt.png");
 
 pub fn logo_seal_data_uri() -> &'static str {
     static CACHE: OnceLock<String> = OnceLock::new();
@@ -21,6 +22,11 @@ pub fn logo_cambridge_dark_data_uri() -> &'static str {
             STANDARD.encode(LOGO_SPINS_CAMBRIDGE_PNG)
         )
     })
+}
+
+pub fn logo_it_staff_data_uri() -> &'static str {
+    static CACHE: OnceLock<String> = OnceLock::new();
+    CACHE.get_or_init(|| format!("data:image/png;base64,{}", STANDARD.encode(LOGO_IT_STAFF_PNG)))
 }
 
 pub fn corsiva_font_face_css() -> &'static str {

@@ -1,5 +1,13 @@
 import type { CSSProperties } from 'react';
-import type { ReportStyleConfig } from '../shared/types';
+import type {
+  PaperKey,
+  PaperStyleOverrides,
+  ReportStyleBase,
+  ReportStyleConfig,
+  ReportStylePatch,
+} from '../shared/types';
+
+export const PAPER_KEYS: PaperKey[] = ['paper1', 'paper2', 'paper3'];
 
 export const DEFAULT_REPORT_STYLE: ReportStyleConfig = {
   logoSizePx: 78,
@@ -32,16 +40,105 @@ export const DEFAULT_REPORT_STYLE: ReportStyleConfig = {
   sigDateBold: true,
 };
 
+const BASE_STYLE_KEYS = Object.keys(DEFAULT_REPORT_STYLE) as (keyof ReportStyleBase)[];
+
+function cleanPaperPatch(patch?: ReportStylePatch | null): ReportStylePatch | undefined {
+  if (!patch || typeof patch !== 'object') return undefined;
+  const cleaned: Record<string, number | boolean> = {};
+  for (const k of BASE_STYLE_KEYS) {
+    const v = patch[k];
+    if (v !== undefined && v !== null) {
+      cleaned[k] = v;
+    }
+  }
+  return Object.keys(cleaned).length > 0 ? (cleaned as ReportStylePatch) : undefined;
+}
+
+function cleanPaperOverrides(overrides?: PaperStyleOverrides | null): PaperStyleOverrides | undefined {
+  if (!overrides || typeof overrides !== 'object') return undefined;
+  const out: PaperStyleOverrides = {};
+  for (const pk of PAPER_KEYS) {
+    const p = cleanPaperPatch(overrides[pk]);
+    if (p) out[pk] = p;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export function mergeWithDefaultStyle(style?: Partial<ReportStyleConfig> | null): ReportStyleConfig {
-  return { ...DEFAULT_REPORT_STYLE, ...(style ?? {}) };
+  const merged: ReportStyleConfig = { ...DEFAULT_REPORT_STYLE };
+  if (style) {
+    for (const k of BASE_STYLE_KEYS) {
+      if (style[k] !== undefined && style[k] !== null) {
+        (merged as unknown as Record<string, number | boolean>)[k] = style[k] as number | boolean;
+      }
+    }
+    const po = cleanPaperOverrides(style.paperOverrides);
+    if (po) merged.paperOverrides = po;
+  }
+  return merged;
 }
 
 /**
- * Converts a ReportStyleConfig into scoped `--a5-*` CSS custom properties.
- * Applied on `.a5-student-scope` so even multi-class ordered bundles respect
- * per-class custom overrides alongside global massive defaults!
+ * Resolves the effective style for one specific paper (Paper 1, Paper 2, or Paper 3):
+ * Base ("All Papers") style overlaid with that paper's custom overrides.
  */
-export function reportStyleToCssVars(style?: Partial<ReportStyleConfig> | null): CSSProperties {
+export function resolvePaperStyle(
+  style: Partial<ReportStyleConfig> | null | undefined,
+  paperKey: PaperKey
+): ReportStyleBase {
+  const base = mergeWithDefaultStyle(style);
+  const patch = base.paperOverrides?.[paperKey];
+  if (!patch) return base;
+  return { ...base, ...patch };
+}
+
+export function getPaperOverrideCount(
+  style: Partial<ReportStyleConfig> | null | undefined,
+  paperKey: PaperKey
+): number {
+  const patch = style?.paperOverrides?.[paperKey];
+  if (!patch) return 0;
+  return Object.keys(patch).filter((k) => patch[k as keyof ReportStyleBase] !== undefined).length;
+}
+
+export function patchPaperStyle(
+  style: ReportStyleConfig,
+  paperKey: PaperKey,
+  patch: ReportStylePatch
+): ReportStyleConfig {
+  const base = mergeWithDefaultStyle(style);
+  const nextPaperPatch = cleanPaperPatch({
+    ...(base.paperOverrides?.[paperKey] ?? {}),
+    ...patch,
+  });
+  const nextOverrides = cleanPaperOverrides({
+    ...(base.paperOverrides ?? {}),
+    [paperKey]: nextPaperPatch,
+  });
+  const out: ReportStyleConfig = { ...base };
+  if (nextOverrides) out.paperOverrides = nextOverrides;
+  else delete out.paperOverrides;
+  return out;
+}
+
+export function clearPaperOverride(style: ReportStyleConfig, paperKey: PaperKey): ReportStyleConfig {
+  const base = mergeWithDefaultStyle(style);
+  if (!base.paperOverrides?.[paperKey]) return base;
+  const nextOverrides = cleanPaperOverrides({
+    ...base.paperOverrides,
+    [paperKey]: undefined,
+  });
+  const out: ReportStyleConfig = { ...base };
+  if (nextOverrides) out.paperOverrides = nextOverrides;
+  else delete out.paperOverrides;
+  return out;
+}
+
+/**
+ * Converts a ReportStyleBase into scoped `--a5-*` CSS custom properties.
+ * Applied on `.a5-student-scope` (base) and overridden per `.a5-page` for Paper 1 / 2 / 3.
+ */
+export function reportStyleToCssVars(style?: Partial<ReportStyleBase> | null): CSSProperties {
   const s = mergeWithDefaultStyle(style);
   return {
     '--a5-logo-size': `${s.logoSizePx}px`,
@@ -79,34 +176,19 @@ export function reportStyleToCssVars(style?: Partial<ReportStyleConfig> | null):
 }
 
 export function stylesEqual(a: ReportStyleConfig, b: ReportStyleConfig): boolean {
-  return (
-    a.logoSizePx === b.logoSizePx &&
-    a.headingSizePx === b.headingSizePx &&
-    a.headingBold === b.headingBold &&
-    a.yearSizePx === b.yearSizePx &&
-    a.yearBold === b.yearBold &&
-    a.studentRowSizePx === b.studentRowSizePx &&
-    a.studentRowBold === b.studentRowBold &&
-    a.reportTitleSizePx === b.reportTitleSizePx &&
-    a.reportTitleBold === b.reportTitleBold &&
-    a.spinsSubtitleSizePx === b.spinsSubtitleSizePx &&
-    a.spinsSubtitleBold === b.spinsSubtitleBold &&
-    a.periodSizePx === b.periodSizePx &&
-    a.periodBold === b.periodBold &&
-    a.titleToPeriodGapPx === b.titleToPeriodGapPx &&
-    a.periodToTableGapPx === b.periodToTableGapPx &&
-    a.tableFontDeltaPx === b.tableFontDeltaPx &&
-    a.tablePadYDeltaPx === b.tablePadYDeltaPx &&
-    a.subjectBold === b.subjectBold &&
-    a.marksBold === b.marksBold &&
-    a.boxFontSizePx === b.boxFontSizePx &&
-    a.boxBold === b.boxBold &&
-    a.commentsSizePx === b.commentsSizePx &&
-    a.commentsLineHeight === b.commentsLineHeight &&
-    a.commentsBold === b.commentsBold &&
-    a.sigRoleSizePx === b.sigRoleSizePx &&
-    a.sigRoleBold === b.sigRoleBold &&
-    a.sigDateSizePx === b.sigDateSizePx &&
-    a.sigDateBold === b.sigDateBold
-  );
+  for (const k of BASE_STYLE_KEYS) {
+    if (a[k] !== b[k]) return false;
+  }
+  const poA = cleanPaperOverrides(a.paperOverrides);
+  const poB = cleanPaperOverrides(b.paperOverrides);
+  for (const pk of PAPER_KEYS) {
+    const pA = poA?.[pk];
+    const pB = poB?.[pk];
+    if (!pA && !pB) continue;
+    if (!pA || !pB) return false;
+    for (const k of BASE_STYLE_KEYS) {
+      if (pA[k] !== pB[k]) return false;
+    }
+  }
+  return true;
 }

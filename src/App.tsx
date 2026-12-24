@@ -508,6 +508,7 @@ export function App() {
     return (
       <SetupScreen
         logoUri={state.assets.logoDarkDataUri}
+        itStaffLogoUri={state.assets.logoItStaffDataUri}
         onPickOutputDir={async () => {
           const res = await api.pickOutputDir();
           if (res.ok) {

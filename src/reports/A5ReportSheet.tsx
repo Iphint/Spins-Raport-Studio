@@ -17,7 +17,7 @@ import {
   isNonCoreSubject,
   resolveSubjectLabel,
 } from './reportFormatters';
-import { reportStyleToCssVars } from './reportStyleCss';
+import { reportStyleToCssVars, resolvePaperStyle } from './reportStyleCss';
 
 export interface A5StudentPapersProps {
   student: StudentRecordDTO;
@@ -32,7 +32,11 @@ export function A5StudentPapers({
   logoSealUri,
   styleOverride,
 }: A5StudentPapersProps) {
-  const scopeVars = reportStyleToCssVars(styleOverride ?? options.style);
+  const activeStyle = styleOverride ?? options.style;
+  const scopeVars = reportStyleToCssVars(activeStyle);
+  const p1Vars = reportStyleToCssVars(resolvePaperStyle(activeStyle, 'paper1'));
+  const p2Vars = reportStyleToCssVars(resolvePaperStyle(activeStyle, 'paper2'));
+  const p3Vars = reportStyleToCssVars(resolvePaperStyle(activeStyle, 'paper3'));
   const academicYear = student.academicYear || 'Academic Year 2026 - 2027';
   const reportTitle =
     options.reportTitle?.trim() || student.reportTitle.trim() || 'HALF YEARLY REPORT CARD';
@@ -87,7 +91,7 @@ export function A5StudentPapers({
   return (
     <div className="a5-student-scope" style={scopeVars}>
       {/* ==================== PAPER 1: Achievement Record ==================== */}
-      <div className="a5-page">
+      <div className="a5-page" style={p1Vars}>
         <div className="a5-top">
           <div className="a5-emblem">
             <img src={logoSealUri} alt="SpInS" />
@@ -168,7 +172,7 @@ export function A5StudentPapers({
       </div>
 
       {/* ==================== PAPER 2: Intra-Curricular & SpInS ==================== */}
-      <div className="a5-page">
+      <div className="a5-page" style={p2Vars}>
         <div className="a5-top">
           <div className="a5-emblem">
             <img src={logoSealUri} alt="SpInS" />
@@ -274,7 +278,7 @@ export function A5StudentPapers({
       </div>
 
       {/* ==================== PAPER 3: Comments ==================== */}
-      <div className="a5-page">
+      <div className="a5-page" style={p3Vars}>
         <div className="a5-top">
           <div className="a5-emblem">
             <img src={logoSealUri} alt="SpInS" />

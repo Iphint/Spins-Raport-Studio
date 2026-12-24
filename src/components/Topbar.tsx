@@ -25,6 +25,14 @@ export function Topbar({
     <header className="topbar">
       <div className="brand">
         {state.assets.logoDarkDataUri && <img src={state.assets.logoDarkDataUri} alt="SpInS" />}
+        {state.assets.logoItStaffDataUri && (
+          <img
+            src={state.assets.logoItStaffDataUri}
+            className="brand-it-logo"
+            alt="SpInS School IT Staff 2026"
+            title="SpInS School IT Staff 2026"
+          />
+        )}
         <div className="vdiv" />
         <span className="app-name">Report Studio</span>
         <span className="pill-badge">A5 &middot; 3 Papers</span>

@@ -208,6 +208,78 @@ pub struct DriveSourcesStateDTO {
     pub last_sync_summary: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ReportStylePatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logo_size_px: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heading_size_px: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heading_bold: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub year_size_px: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub year_bold: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub student_row_size_px: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub student_row_bold: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report_title_size_px: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report_title_bold: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spins_subtitle_size_px: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spins_subtitle_bold: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub period_size_px: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub period_bold: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_to_period_gap_px: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub period_to_table_gap_px: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table_font_delta_px: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table_pad_y_delta_px: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject_bold: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub marks_bold: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub box_font_size_px: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub box_bold: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comments_size_px: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comments_line_height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comments_bold: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sig_role_size_px: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sig_role_bold: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sig_date_size_px: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sig_date_bold: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PaperStyleOverrides {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paper1: Option<ReportStylePatch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paper2: Option<ReportStylePatch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paper3: Option<ReportStylePatch>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ReportStyleConfig {
@@ -239,6 +311,8 @@ pub struct ReportStyleConfig {
     pub sig_role_bold: bool,
     pub sig_date_size_px: f64,
     pub sig_date_bold: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paper_overrides: Option<PaperStyleOverrides>,
 }
 
 impl Default for ReportStyleConfig {
@@ -272,6 +346,7 @@ impl Default for ReportStyleConfig {
             sig_role_bold: true,
             sig_date_size_px: 11.0,
             sig_date_bold: true,
+            paper_overrides: None,
         }
     }
 }
@@ -363,6 +438,8 @@ pub struct AuditTotals {
 pub struct AppAssetsDTO {
     pub logo_dark_data_uri: String,
     pub logo_seal_data_uri: String,
+    #[serde(default)]
+    pub logo_it_staff_data_uri: String,
     pub corsiva_font_face_css: String,
 }
 

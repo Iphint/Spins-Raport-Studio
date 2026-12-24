@@ -59,7 +59,9 @@ export interface StudentRecordDTO {
   overallGrade: string;
 }
 
-export interface ReportStyleConfig {
+export type PaperKey = 'paper1' | 'paper2' | 'paper3';
+
+export interface ReportStyleBase {
   logoSizePx: number;
   headingSizePx: number;
   headingBold: boolean;
@@ -88,6 +90,18 @@ export interface ReportStyleConfig {
   sigRoleBold: boolean;
   sigDateSizePx: number;
   sigDateBold: boolean;
+}
+
+export type ReportStylePatch = Partial<ReportStyleBase>;
+
+export interface PaperStyleOverrides {
+  paper1?: ReportStylePatch;
+  paper2?: ReportStylePatch;
+  paper3?: ReportStylePatch;
+}
+
+export interface ReportStyleConfig extends ReportStyleBase {
+  paperOverrides?: PaperStyleOverrides;
 }
 
 export interface ReportStyleStore {
@@ -289,6 +303,7 @@ export interface ArchiveInspectDTO {
 export interface AppAssetsDTO {
   logoDarkDataUri: string;
   logoSealDataUri: string;
+  logoItStaffDataUri?: string;
   corsivaFontFaceCss: string;
 }
 

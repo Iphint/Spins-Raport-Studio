@@ -16,7 +16,8 @@ use crate::models::{
     Severity, StoredFileRecord, StudentSummaryDTO, SyncRunRecord,
 };
 use crate::renderers::assets::{
-    corsiva_font_face_css, logo_cambridge_dark_data_uri, logo_seal_data_uri,
+    corsiva_font_face_css, logo_cambridge_dark_data_uri, logo_it_staff_data_uri,
+    logo_seal_data_uri,
 };
 use crate::renderers::pdf_browser::render_html_to_pdf_file;
 use crate::services::archive_service::{
@@ -1583,12 +1584,14 @@ impl SyncManager {
                 AppAssetsDTO {
                     logo_dark_data_uri: logo_cambridge_dark_data_uri().to_string(),
                     logo_seal_data_uri: logo_seal_data_uri().to_string(),
+                    logo_it_staff_data_uri: logo_it_staff_data_uri().to_string(),
                     corsiva_font_face_css: corsiva_font_face_css().to_string(),
                 }
             } else {
                 AppAssetsDTO {
                     logo_dark_data_uri: String::new(),
                     logo_seal_data_uri: String::new(),
+                    logo_it_staff_data_uri: String::new(),
                     corsiva_font_face_css: String::new(),
                 }
             },

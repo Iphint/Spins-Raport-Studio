@@ -6,15 +6,30 @@ import { A5StudentPapers } from '../reports/A5ReportSheet';
 import '../reports/a5Report.css';
 import { exportTargetPdfFromJsx } from '../reports/jsxReportService';
 import {
+  clearPaperOverride,
   DEFAULT_REPORT_STYLE,
+  getPaperOverrideCount,
   mergeWithDefaultStyle,
+  patchPaperStyle,
+  resolvePaperStyle,
   stylesEqual,
 } from '../reports/reportStyleCss';
 import type {
   AppStateSnapshot,
   ClassReportDataDTO,
+  PaperKey,
   ReportStyleConfig,
+  ReportStylePatch,
 } from '../shared/types';
+
+type PaperTarget = 'all' | PaperKey;
+
+const PAPER_TABS: { id: PaperTarget; label: string; short: string }[] = [
+  { id: 'all', label: 'All Papers', short: 'All' },
+  { id: 'paper1', label: 'Paper 1', short: 'Scores' },
+  { id: 'paper2', label: 'Paper 2', short: 'Activity' },
+  { id: 'paper3', label: 'Paper 3', short: 'Comments' },
+];
 
 interface ReportStyleViewProps {
   api: TauriDesktopBridge;
@@ -164,6 +179,8 @@ export function ReportStyleView({
 
   // 'global' = Massive (All Classes) | 'class' = Custom override for 1 specific class
   const [scopeMode, setScopeMode] = useState<'global' | 'class'>('global');
+  const [paperMode, setPaperMode] = useState<PaperTarget>('all');
+  const previewCanvasRef = useRef<HTMLDivElement | null>(null);
   const [targetGrade, setTargetGrade] = useState<string>(
     selectedGrade ?? state.classes[0]?.gradeCode ?? ''
   );
@@ -309,8 +326,7 @@ export function ReportStyleView({
     }
   };
 
-  const updateDraft = (patch: Partial<ReportStyleConfig>) => {
-    const next = { ...draft, ...patch };
+  const commitDraftStyle = (next: ReportStyleConfig) => {
     setDraft(next);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     const curMode = scopeMode;
@@ -320,13 +336,40 @@ export function ReportStyleView({
     }, 220);
   };
 
+  const updateDraft = (patch: ReportStylePatch) => {
+    const next =
+      paperMode === 'all'
+        ? mergeWithDefaultStyle({ ...draft, ...patch })
+        : patchPaperStyle(draft, paperMode, patch);
+    commitDraftStyle(next);
+  };
+
+  const handleSelectPaper = (nextPaper: PaperTarget) => {
+    setPaperMode(nextPaper);
+    if (nextPaper !== 'all' && previewCanvasRef.current) {
+      const idx = nextPaper === 'paper1' ? 0 : nextPaper === 'paper2' ? 1 : 2;
+      const pages = previewCanvasRef.current.querySelectorAll('.a5-page');
+      const targetEl = pages[idx];
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  };
+
+  const activeStyle = paperMode === 'all' ? draft : resolvePaperStyle(draft, paperMode);
+  const activePaperOverrideCount =
+    paperMode === 'all' ? 0 : getPaperOverrideCount(draft, paperMode);
+
   const currentStudent =
     previewData?.students.find((s) => s.no === previewStudentNo) ?? previewData?.students[0] ?? null;
 
   const isDefault = stylesEqual(draft, DEFAULT_REPORT_STYLE);
+  const p1Effective = resolvePaperStyle(draft, 'paper1');
   const overflowRisk =
     (currentStudent?.subjects.length ?? 0) >= 12 &&
-    (draft.tableFontDeltaPx >= 1.5 || draft.tablePadYDeltaPx >= 1.5 || draft.logoSizePx >= 88);
+    (p1Effective.tableFontDeltaPx >= 1.5 ||
+      p1Effective.tablePadYDeltaPx >= 1.5 ||
+      p1Effective.logoSizePx >= 88);
 
   return (
     <>
@@ -535,6 +578,56 @@ export function ReportStyleView({
       {/* Main Split-Screen Studio: Left Controls + Right Live A5 Preview */}
       <div className="style-studio-grid">
         <div className="style-controls-pane">
+          {/* Paper Selector: All Papers vs Paper 1 / Paper 2 / Paper 3 */}
+          <div className="paper-tabs-bar" role="tablist" aria-label="Target Paper">
+            {PAPER_TABS.map((pt) => {
+              const active = paperMode === pt.id;
+              const cnt = pt.id === 'all' ? 0 : getPaperOverrideCount(draft, pt.id);
+              return (
+                <button
+                  key={pt.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={`paper-tab ${active ? 'active' : ''}`}
+                  onClick={() => handleSelectPaper(pt.id)}
+                >
+                  <span>{pt.label}</span>
+                  {cnt > 0 && <span className="paper-dot" title={`${cnt} custom override`} />}
+                </button>
+              );
+            })}
+          </div>
+
+          {paperMode !== 'all' && (
+            <div className={`scope-status-banner ${activePaperOverrideCount > 0 ? 'custom' : ''}`}>
+              <div className="paper-banner-row">
+                <div>
+                  {activePaperOverrideCount > 0 ? (
+                    <>
+                      <strong>Custom {PAPER_TABS.find((t) => t.id === paperMode)?.label} Aktif</strong>{' '}
+                      ({activePaperOverrideCount} pengaturan khusus). Perubahan hanya berlaku pada halaman ini.
+                    </>
+                  ) : (
+                    <>
+                      <strong>{PAPER_TABS.find((t) => t.id === paperMode)?.label}</strong> mengikuti{' '}
+                      <strong>All Papers</strong>. Ubah ukuran atau tombol <strong>B</strong> di bawah untuk custom khusus halaman ini.
+                    </>
+                  )}
+                </div>
+                {activePaperOverrideCount > 0 && (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => commitDraftStyle(clearPaperOverride(draft, paperMode))}
+                  >
+                    Reset Paper
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {scopeMode === 'class' && targetGrade && (
             <div className={`scope-status-banner ${hasClassOverride ? 'custom' : ''}`}>
               {hasClassOverride ? (
@@ -558,7 +651,7 @@ export function ReportStyleView({
             </div>
           )}
 
-          {scopeMode === 'global' && (
+          {scopeMode === 'global' && paperMode === 'all' && (
             <div className="style-card">
               <div className="style-card-title">Report Heading (Half Yearly / Final — All Classes)</div>
               <div className="preset-chip-row">
@@ -652,31 +745,33 @@ export function ReportStyleView({
             <div className="style-card-title">Logo &amp; Header</div>
             <StyleNumberControl
               label="SpInS Logo Size"
-              value={draft.logoSizePx}
+              value={activeStyle.logoSizePx}
               min={20}
               max={300}
               step={2}
               onChange={(v) => updateDraft({ logoSizePx: v })}
             />
-            <StyleNumberControl
-              label="Achievement Record"
-              value={draft.headingSizePx}
-              min={6}
-              max={100}
-              step={0.5}
-              onChange={(v) => updateDraft({ headingSizePx: v })}
-              bold={draft.headingBold}
-              onToggleBold={() => updateDraft({ headingBold: !draft.headingBold })}
-            />
+            {(paperMode === 'all' || paperMode === 'paper1' || paperMode === 'paper3') && (
+              <StyleNumberControl
+                label={paperMode === 'paper3' ? 'Report Heading (Paper 3)' : 'Achievement Record'}
+                value={activeStyle.headingSizePx}
+                min={6}
+                max={100}
+                step={0.5}
+                onChange={(v) => updateDraft({ headingSizePx: v })}
+                bold={activeStyle.headingBold}
+                onToggleBold={() => updateDraft({ headingBold: !activeStyle.headingBold })}
+              />
+            )}
             <StyleNumberControl
               label="Academic Year"
-              value={draft.yearSizePx}
+              value={activeStyle.yearSizePx}
               min={6}
               max={100}
               step={0.5}
               onChange={(v) => updateDraft({ yearSizePx: v })}
-              bold={draft.yearBold}
-              onToggleBold={() => updateDraft({ yearBold: !draft.yearBold })}
+              bold={activeStyle.yearBold}
+              onToggleBold={() => updateDraft({ yearBold: !activeStyle.yearBold })}
             />
           </div>
 
@@ -684,168 +779,186 @@ export function ReportStyleView({
             <div className="style-card-title">Name &amp; Grade (Monotype Corsiva)</div>
             <StyleNumberControl
               label="Name & Grade"
-              value={draft.studentRowSizePx}
+              value={activeStyle.studentRowSizePx}
               min={6}
               max={100}
               step={0.5}
               onChange={(v) => updateDraft({ studentRowSizePx: v })}
-              bold={draft.studentRowBold}
-              onToggleBold={() => updateDraft({ studentRowBold: !draft.studentRowBold })}
+              bold={activeStyle.studentRowBold}
+              onToggleBold={() => updateDraft({ studentRowBold: !activeStyle.studentRowBold })}
             />
           </div>
 
-          <div className="style-card">
-            <div className="style-card-title">Report Title &amp; Period</div>
-            <StyleNumberControl
-              label="Report Card Title"
-              value={draft.reportTitleSizePx}
-              min={6}
-              max={100}
-              step={0.5}
-              onChange={(v) => updateDraft({ reportTitleSizePx: v })}
-              bold={draft.reportTitleBold}
-              onToggleBold={() => updateDraft({ reportTitleBold: !draft.reportTitleBold })}
-            />
-            <StyleNumberControl
-              label="SpInS Subtitle (Paper 2)"
-              value={draft.spinsSubtitleSizePx}
-              min={6}
-              max={100}
-              step={0.5}
-              onChange={(v) => updateDraft({ spinsSubtitleSizePx: v })}
-              bold={draft.spinsSubtitleBold}
-              onToggleBold={() => updateDraft({ spinsSubtitleBold: !draft.spinsSubtitleBold })}
-            />
-            <StyleNumberControl
-              label="Period ( Month Year )"
-              value={draft.periodSizePx}
-              min={6}
-              max={100}
-              step={0.5}
-              onChange={(v) => updateDraft({ periodSizePx: v })}
-              bold={draft.periodBold}
-              onToggleBold={() => updateDraft({ periodBold: !draft.periodBold })}
-            />
-            <StyleNumberControl
-              label="Gap Title ↔ Period"
-              value={draft.titleToPeriodGapPx}
-              min={0}
-              max={60}
-              step={0.5}
-              onChange={(v) => updateDraft({ titleToPeriodGapPx: v })}
-            />
-            <StyleNumberControl
-              label="Gap Period ↔ Table"
-              value={draft.periodToTableGapPx}
-              min={0}
-              max={60}
-              step={0.5}
-              onChange={(v) => updateDraft({ periodToTableGapPx: v })}
-            />
-          </div>
-
-          <div className="style-card">
-            <div className="style-card-title">Subjects &amp; Activity Tables</div>
-            <StyleNumberControl
-              label="Table Font Scale"
-              value={draft.tableFontDeltaPx}
-              min={-6}
-              max={88}
-              step={0.5}
-              signed
-              onChange={(v) => updateDraft({ tableFontDeltaPx: v })}
-            />
-            <StyleNumberControl
-              label="Row Padding (Top/Bottom)"
-              value={draft.tablePadYDeltaPx}
-              min={-4}
-              max={40}
-              step={0.5}
-              signed
-              onChange={(v) => updateDraft({ tablePadYDeltaPx: v })}
-            />
-            <div className="style-toggle-row">
-              <span>Subject / Activity Names</span>
-              <button
-                type="button"
-                className={`bold-pill ${draft.subjectBold ? 'on' : ''}`}
-                onClick={() => updateDraft({ subjectBold: !draft.subjectBold })}
-              >
-                <strong>B</strong> {draft.subjectBold ? 'Bold' : 'Regular'}
-              </button>
+          {(paperMode === 'all' || paperMode === 'paper1' || paperMode === 'paper2') && (
+            <div className="style-card">
+              <div className="style-card-title">Report Title &amp; Period</div>
+              <StyleNumberControl
+                label="Report Card Title"
+                value={activeStyle.reportTitleSizePx}
+                min={6}
+                max={100}
+                step={0.5}
+                onChange={(v) => updateDraft({ reportTitleSizePx: v })}
+                bold={activeStyle.reportTitleBold}
+                onToggleBold={() => updateDraft({ reportTitleBold: !activeStyle.reportTitleBold })}
+              />
+              {(paperMode === 'all' || paperMode === 'paper2') && (
+                <StyleNumberControl
+                  label="SpInS Subtitle (Paper 2)"
+                  value={activeStyle.spinsSubtitleSizePx}
+                  min={6}
+                  max={100}
+                  step={0.5}
+                  onChange={(v) => updateDraft({ spinsSubtitleSizePx: v })}
+                  bold={activeStyle.spinsSubtitleBold}
+                  onToggleBold={() =>
+                    updateDraft({ spinsSubtitleBold: !activeStyle.spinsSubtitleBold })
+                  }
+                />
+              )}
+              <StyleNumberControl
+                label="Period ( Month Year )"
+                value={activeStyle.periodSizePx}
+                min={6}
+                max={100}
+                step={0.5}
+                onChange={(v) => updateDraft({ periodSizePx: v })}
+                bold={activeStyle.periodBold}
+                onToggleBold={() => updateDraft({ periodBold: !activeStyle.periodBold })}
+              />
+              {(paperMode === 'all' || paperMode === 'paper1') && (
+                <StyleNumberControl
+                  label="Gap Title ↔ Period"
+                  value={activeStyle.titleToPeriodGapPx}
+                  min={0}
+                  max={60}
+                  step={0.5}
+                  onChange={(v) => updateDraft({ titleToPeriodGapPx: v })}
+                />
+              )}
+              <StyleNumberControl
+                label="Gap Period ↔ Table"
+                value={activeStyle.periodToTableGapPx}
+                min={0}
+                max={60}
+                step={0.5}
+                onChange={(v) => updateDraft({ periodToTableGapPx: v })}
+              />
             </div>
-            <div className="style-toggle-row">
-              <span>Marks &amp; Letter Grades</span>
-              <button
-                type="button"
-                className={`bold-pill ${draft.marksBold ? 'on' : ''}`}
-                onClick={() => updateDraft({ marksBold: !draft.marksBold })}
-              >
-                <strong>B</strong> {draft.marksBold ? 'Bold' : 'Regular'}
-              </button>
+          )}
+
+          {(paperMode === 'all' || paperMode === 'paper1' || paperMode === 'paper2') && (
+            <div className="style-card">
+              <div className="style-card-title">Subjects &amp; Activity Tables</div>
+              <StyleNumberControl
+                label="Table Font Scale"
+                value={activeStyle.tableFontDeltaPx}
+                min={-6}
+                max={88}
+                step={0.5}
+                signed
+                onChange={(v) => updateDraft({ tableFontDeltaPx: v })}
+              />
+              <StyleNumberControl
+                label="Row Padding (Top/Bottom)"
+                value={activeStyle.tablePadYDeltaPx}
+                min={-4}
+                max={40}
+                step={0.5}
+                signed
+                onChange={(v) => updateDraft({ tablePadYDeltaPx: v })}
+              />
+              <div className="style-toggle-row">
+                <span>Subject / Activity Names</span>
+                <button
+                  type="button"
+                  className={`bold-pill ${activeStyle.subjectBold ? 'on' : ''}`}
+                  onClick={() => updateDraft({ subjectBold: !activeStyle.subjectBold })}
+                >
+                  <strong>B</strong> {activeStyle.subjectBold ? 'Bold' : 'Regular'}
+                </button>
+              </div>
+              <div className="style-toggle-row">
+                <span>Marks &amp; Letter Grades</span>
+                <button
+                  type="button"
+                  className={`bold-pill ${activeStyle.marksBold ? 'on' : ''}`}
+                  onClick={() => updateDraft({ marksBold: !activeStyle.marksBold })}
+                >
+                  <strong>B</strong> {activeStyle.marksBold ? 'Bold' : 'Regular'}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className="style-card">
-            <div className="style-card-title">Attendance, Promotion &amp; Attitude</div>
-            <StyleNumberControl
-              label="Box Text Size"
-              value={draft.boxFontSizePx}
-              min={6}
-              max={100}
-              step={0.5}
-              onChange={(v) => updateDraft({ boxFontSizePx: v })}
-              bold={draft.boxBold}
-              onToggleBold={() => updateDraft({ boxBold: !draft.boxBold })}
-            />
-          </div>
+          {(paperMode === 'all' || paperMode === 'paper1' || paperMode === 'paper2') && (
+            <div className="style-card">
+              <div className="style-card-title">Attendance, Promotion &amp; Attitude</div>
+              <StyleNumberControl
+                label="Box Text Size"
+                value={activeStyle.boxFontSizePx}
+                min={6}
+                max={100}
+                step={0.5}
+                onChange={(v) => updateDraft({ boxFontSizePx: v })}
+                bold={activeStyle.boxBold}
+                onToggleBold={() => updateDraft({ boxBold: !activeStyle.boxBold })}
+              />
+            </div>
+          )}
 
-          <div className="style-card">
-            <div className="style-card-title">Comments (Paper 3)</div>
-            <StyleNumberControl
-              label="Comment Font Size"
-              value={draft.commentsSizePx}
-              min={6}
-              max={100}
-              step={0.5}
-              onChange={(v) => updateDraft({ commentsSizePx: v })}
-              bold={draft.commentsBold}
-              onToggleBold={() => updateDraft({ commentsBold: !draft.commentsBold })}
-            />
-            <StyleNumberControl
-              label="Line Height"
-              value={draft.commentsLineHeight}
-              min={1.0}
-              max={3.5}
-              step={0.05}
-              unit="x"
-              onChange={(v) => updateDraft({ commentsLineHeight: v })}
-            />
-          </div>
+          {(paperMode === 'all' || paperMode === 'paper3') && (
+            <div className="style-card">
+              <div className="style-card-title">Comments (Paper 3)</div>
+              <StyleNumberControl
+                label="Comment Font Size"
+                value={activeStyle.commentsSizePx}
+                min={6}
+                max={100}
+                step={0.5}
+                onChange={(v) => updateDraft({ commentsSizePx: v })}
+                bold={activeStyle.commentsBold}
+                onToggleBold={() => updateDraft({ commentsBold: !activeStyle.commentsBold })}
+              />
+              <StyleNumberControl
+                label="Line Height"
+                value={activeStyle.commentsLineHeight}
+                min={1.0}
+                max={3.5}
+                step={0.05}
+                unit="x"
+                onChange={(v) => updateDraft({ commentsLineHeight: v })}
+              />
+            </div>
+          )}
 
-          <div className="style-card">
-            <div className="style-card-title">Signature Block (Principal &amp; Homeroom)</div>
-            <StyleNumberControl
-              label="Role Label (Principal)"
-              value={draft.sigRoleSizePx}
-              min={6}
-              max={100}
-              step={0.5}
-              onChange={(v) => updateDraft({ sigRoleSizePx: v })}
-              bold={draft.sigRoleBold}
-              onToggleBold={() => updateDraft({ sigRoleBold: !draft.sigRoleBold })}
-            />
-            <StyleNumberControl
-              label="Issue Date (Corsiva)"
-              value={draft.sigDateSizePx}
-              min={6}
-              max={100}
-              step={0.5}
-              onChange={(v) => updateDraft({ sigDateSizePx: v })}
-              bold={draft.sigDateBold}
-              onToggleBold={() => updateDraft({ sigDateBold: !draft.sigDateBold })}
-            />
-          </div>
+          {(paperMode === 'all' || paperMode === 'paper1' || paperMode === 'paper2') && (
+            <div className="style-card">
+              <div className="style-card-title">Signature Block (Principal &amp; Homeroom)</div>
+              <StyleNumberControl
+                label={paperMode === 'paper2' ? 'Role Label (Homeroom)' : 'Role Label (Principal)'}
+                value={activeStyle.sigRoleSizePx}
+                min={6}
+                max={100}
+                step={0.5}
+                onChange={(v) => updateDraft({ sigRoleSizePx: v })}
+                bold={activeStyle.sigRoleBold}
+                onToggleBold={() => updateDraft({ sigRoleBold: !activeStyle.sigRoleBold })}
+              />
+              {(paperMode === 'all' || paperMode === 'paper1') && (
+                <StyleNumberControl
+                  label="Issue Date (Corsiva)"
+                  value={activeStyle.sigDateSizePx}
+                  min={6}
+                  max={100}
+                  step={0.5}
+                  onChange={(v) => updateDraft({ sigDateSizePx: v })}
+                  bold={activeStyle.sigDateBold}
+                  onToggleBold={() => updateDraft({ sigDateBold: !activeStyle.sigDateBold })}
+                />
+              )}
+            </div>
+          )}
         </div>
 
         {/* Right Live A5 Preview */}
@@ -873,7 +986,7 @@ export function ReportStyleView({
             </div>
           </div>
 
-          <div className="style-preview-canvas">
+          <div ref={previewCanvasRef} className="style-preview-canvas">
             {currentStudent && previewData ? (
               <div
                 className="style-zoom-stage"

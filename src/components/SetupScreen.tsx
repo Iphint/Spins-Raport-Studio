@@ -1,13 +1,23 @@
 interface SetupScreenProps {
   logoUri: string;
+  itStaffLogoUri?: string;
   onPickOutputDir: () => void;
 }
 
-export function SetupScreen({ logoUri, onPickOutputDir }: SetupScreenProps) {
+export function SetupScreen({ logoUri, itStaffLogoUri, onPickOutputDir }: SetupScreenProps) {
   return (
     <div className="setup-screen">
       <div className="setup-card">
-        {logoUri && <img src={logoUri} className="setup-logo" alt="SpInS Interactional School" />}
+        <div className="setup-logos">
+          {logoUri && <img src={logoUri} className="setup-logo" alt="SpInS Interactional School" />}
+          {itStaffLogoUri && (
+            <img
+              src={itStaffLogoUri}
+              className="setup-it-logo"
+              alt="SpInS School IT Staff 2026"
+            />
+          )}
+        </div>
         <div className="setup-badge">Official A5 &middot; 3-Paper Edition</div>
         <h1>Welcome to SpInS Report Studio</h1>
         <p>
