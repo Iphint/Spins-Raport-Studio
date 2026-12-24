@@ -862,7 +862,7 @@ export function ReportStyleView({
               <StyleNumberControl
                 label="Row Padding (Top/Bottom)"
                 value={activeStyle.tablePadYDeltaPx}
-                min={-4}
+                min={-30}
                 max={40}
                 step={0.5}
                 signed

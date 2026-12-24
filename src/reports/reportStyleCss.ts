@@ -140,6 +140,10 @@ export function clearPaperOverride(style: ReportStyleConfig, paperKey: PaperKey)
  */
 export function reportStyleToCssVars(style?: Partial<ReportStyleBase> | null): CSSProperties {
   const s = mergeWithDefaultStyle(style);
+  const extraTight = s.tablePadYDeltaPx < -6 ? (s.tablePadYDeltaPx + 6) * 0.013 : 0;
+  const lhNormal = Math.max(0.92, Number((1.24 + extraTight).toFixed(3)));
+  const lhCompact = Math.max(0.92, Number((1.2 + extraTight).toFixed(3)));
+  const lhDense = Math.max(0.9, Number((1.16 + extraTight).toFixed(3)));
   return {
     '--a5-logo-size': `${s.logoSizePx}px`,
     '--a5-heading-size': `${s.headingSizePx}px`,
@@ -160,6 +164,9 @@ export function reportStyleToCssVars(style?: Partial<ReportStyleBase> | null): C
     '--a5-period-table-gap': `${s.periodToTableGapPx}px`,
     '--a5-table-font-delta': `${s.tableFontDeltaPx}px`,
     '--a5-table-pady-delta': `${s.tablePadYDeltaPx}px`,
+    '--a5-table-lh': `${lhNormal}`,
+    '--a5-table-lh-compact': `${lhCompact}`,
+    '--a5-table-lh-dense': `${lhDense}`,
     '--a5-subject-weight': s.subjectBold ? '700' : '400',
     '--a5-marks-weight': s.marksBold ? '700' : '400',
     '--a5-box-size': `${s.boxFontSizePx}px`,

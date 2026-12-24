@@ -203,8 +203,8 @@ table.a5-table {
 table.a5-table th,
 table.a5-table td {
   border: 1.3px solid #111827;
-  padding: max(1.5px, calc(6.5px + var(--a5-table-pady-delta, 0px))) 7px;
-  line-height: 1.24;
+  padding: max(0px, calc(6.5px + var(--a5-table-pady-delta, 0px))) 7px;
+  line-height: var(--a5-table-lh, 1.24);
   vertical-align: middle;
 }
 table.a5-table.compact {
@@ -214,8 +214,8 @@ table.a5-table.compact {
 }
 table.a5-table.compact th,
 table.a5-table.compact td {
-  padding: max(1.5px, calc(5.2px + var(--a5-table-pady-delta, 0px))) 7px;
-  line-height: 1.2;
+  padding: max(0px, calc(5.2px + var(--a5-table-pady-delta, 0px))) 7px;
+  line-height: var(--a5-table-lh-compact, 1.2);
 }
 table.a5-table.dense {
   font-size: calc(10.4px + var(--a5-table-font-delta, 0px));
@@ -224,8 +224,8 @@ table.a5-table.dense {
 }
 table.a5-table.dense th,
 table.a5-table.dense td {
-  padding: max(1.2px, calc(4.1px + var(--a5-table-pady-delta, 0px))) 7px;
-  line-height: 1.16;
+  padding: max(0px, calc(4.1px + var(--a5-table-pady-delta, 0px))) 7px;
+  line-height: var(--a5-table-lh-dense, 1.16);
 }
 table.a5-table th {
   font-weight: 700;
